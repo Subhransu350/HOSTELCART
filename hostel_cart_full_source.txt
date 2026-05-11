@@ -1,0 +1,5032 @@
+=========================================================================
+FILE: admin\categories.php
+=========================================================================
+<?php
+require_once '../includes/config.php';
+$pageTitle = 'Categories';
+if (!isLoggedIn() || !isAdmin()) redirect('../login.php');
+
+$msg = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $name = sanitize($conn, $_POST['name']);
+    $icon = sanitize($conn, $_POST['icon']);
+    $color = sanitize($conn, $_POST['color']);
+    $desc = sanitize($conn, $_POST['description']);
+    $conn->query("INSERT INTO categories (name, icon, color, description) VALUES ('$name','$icon','$color','$desc')");
+    $msg = 'Category added!';
+}
+if (isset($_GET['delete'])) {
+    $id = (int)$_GET['delete'];
+    $conn->query("DELETE FROM categories WHERE id=$id");
+    redirect('categories.php');
+}
+
+$categories = $conn->query("SELECT c.*, COUNT(p.id) as product_count FROM categories c LEFT JOIN products p ON p.category_id=c.id GROUP BY c.id");
+?>
+<?php include '../includes/header.php'; ?>
+<div class="admin-layout">
+    <div class="admin-sidebar">
+        <a href="dashboard.php" class="sidebar-link"><i class="fas fa-tachometer-alt"></i> Dashboard</a>
+        <a href="orders.php" class="sidebar-link"><i class="fas fa-shopping-bag"></i> Orders</a>
+        <a href="products.php" class="sidebar-link"><i class="fas fa-box"></i> Products</a>
+        <a href="categories.php" class="sidebar-link active"><i class="fas fa-tags"></i> Categories</a>
+        <a href="students.php" class="sidebar-link"><i class="fas fa-users"></i> Students</a>
+        <div class="sidebar-title">Quick Links</div>
+        <a href="../index.php" class="sidebar-link"><i class="fas fa-store"></i> View Shop</a>
+        <a href="../logout.php" class="sidebar-link"><i class="fas fa-sign-out-alt"></i> Logout</a>
+    </div>
+    <div class="admin-content">
+        <h1 class="admin-page-title">🏷️ Categories</h1>
+        <?php if($msg): ?><div class="alert alert-success"><i class="fas fa-check"></i> <?= $msg ?></div><?php endif; ?>
+        
+        <div class="add-product-form" style="margin-bottom:24px;">
+            <h3 style="font-weight:900; margin-bottom:18px;">Add Category</h3>
+            <form method="POST">
+                <div style="display:grid; grid-template-columns:2fr 1fr 1fr 2fr auto; gap:14px; align-items:end;">
+                    <div class="form-group" style="margin:0;"><label>Name *</label><input type="text" name="name" placeholder="Food & Meals" required></div>
+                    <div class="form-group" style="margin:0;"><label>Emoji Icon *</label><input type="text" name="icon" placeholder="🍱" required></div>
+                    <div class="form-group" style="margin:0;"><label>Color</label><input type="color" name="color" value="#FF6B6B" style="height:46px; cursor:pointer;"></div>
+                    <div class="form-group" style="margin:0;"><label>Description</label><input type="text" name="description" placeholder="Brief description"></div>
+                    <button type="submit" class="btn-primary" style="height:46px; white-space:nowrap;">Add</button>
+                </div>
+            </form>
+        </div>
+
+        <div class="data-table">
+            <table>
+                <thead><tr><th>#</th><th>Icon</th><th>Name</th><th>Color</th><th>Description</th><th>Products</th><th>Action</th></tr></thead>
+                <tbody>
+                <?php while($c = $categories->fetch_assoc()): ?>
+                <tr>
+                    <td><?= $c['id'] ?></td>
+                    <td style="font-size:1.5rem;"><?= $c['icon'] ?></td>
+                    <td><strong><?= htmlspecialchars($c['name']) ?></strong></td>
+                    <td><div style="width:24px;height:24px;border-radius:6px;background:<?= $c['color'] ?>;display:inline-block;"></div></td>
+                    <td style="color:var(--text-muted);"><?= htmlspecialchars($c['description']) ?></td>
+                    <td><span class="badge badge-success"><?= $c['product_count'] ?></span></td>
+                    <td>
+                        <?php if($c['product_count'] == 0): ?>
+                        <a href="categories.php?delete=<?= $c['id'] ?>" class="btn-sm btn-danger" onclick="return confirm('Delete?')">Delete</a>
+                        <?php else: ?>
+                        <span style="color:var(--text-muted); font-size:0.8rem;">Has products</span>
+                        <?php endif; ?>
+                    </td>
+                </tr>
+                <?php endwhile; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+<?php include '../includes/footer.php'; ?>
+
+
+
+=========================================================================
+FILE: admin\dashboard.php
+=========================================================================
+<?php
+require_once '../includes/config.php';
+$pageTitle = 'Admin Dashboard';
+if (!isLoggedIn() || !isAdmin()) redirect('../login.php');
+
+// Stats
+$totalOrders = $conn->query("SELECT COUNT(*) as c FROM orders")->fetch_assoc()['c'];
+$pendingOrders = $conn->query("SELECT COUNT(*) as c FROM orders WHERE status='pending'")->fetch_assoc()['c'];
+$totalRevenue = $conn->query("SELECT COALESCE(SUM(total_amount),0) as s FROM orders WHERE status='delivered'")->fetch_assoc()['s'];
+$totalStudents = $conn->query("SELECT COUNT(*) as c FROM users WHERE role='student'")->fetch_assoc()['c'];
+$totalProducts = $conn->query("SELECT COUNT(*) as c FROM products")->fetch_assoc()['c'];
+$lowStock = $conn->query("SELECT COUNT(*) as c FROM products WHERE stock <= 5 AND is_available=1")->fetch_assoc()['c'];
+
+// Recent orders
+$recentOrders = $conn->query("SELECT o.*, u.name as student_name FROM orders o JOIN users u ON o.user_id=u.id ORDER BY o.created_at DESC LIMIT 10");
+
+// Update order status
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_status'])) {
+    $oid = (int)$_POST['order_id'];
+    $status = sanitize($conn, $_POST['status']);
+    $conn->query("UPDATE orders SET status='$status' WHERE id=$oid");
+    redirect('dashboard.php');
+}
+?>
+<?php include '../includes/header.php'; ?>
+
+<div class="admin-layout">
+    <!-- Sidebar -->
+    <div class="admin-sidebar">
+        <a href="dashboard.php" class="sidebar-link active"><i class="fas fa-tachometer-alt"></i> Dashboard</a>
+        <a href="orders.php" class="sidebar-link"><i class="fas fa-shopping-bag"></i> Orders <?php if($pendingOrders>0):?><span style="background:var(--primary);color:white;padding:2px 8px;border-radius:20px;font-size:0.7rem;margin-left:5px;"><?=$pendingOrders?></span><?php endif;?></a>
+        <a href="products.php" class="sidebar-link"><i class="fas fa-box"></i> Products</a>
+        <a href="categories.php" class="sidebar-link"><i class="fas fa-tags"></i> Categories</a>
+        <a href="students.php" class="sidebar-link"><i class="fas fa-users"></i> Students</a>
+        <div class="sidebar-title">Quick Links</div>
+        <a href="../index.php" class="sidebar-link"><i class="fas fa-store"></i> View Shop</a>
+        <a href="../logout.php" class="sidebar-link"><i class="fas fa-sign-out-alt"></i> Logout</a>
+    </div>
+
+    <div class="admin-content">
+        <h1 class="admin-page-title">Dashboard</h1>
+
+        <!-- Stat Cards -->
+        <div class="stats-cards">
+            <div class="stat-card">
+                <div class="stat-card-num"><?= $totalOrders ?></div>
+                <div class="stat-card-label">Total Orders</div>
+            </div>
+            <div class="stat-card green">
+                <div class="stat-card-num"><?= formatPrice($totalRevenue) ?></div>
+                <div class="stat-card-label">Revenue</div>
+            </div>
+            <div class="stat-card blue">
+                <div class="stat-card-num"><?= $totalStudents ?></div>
+                <div class="stat-card-label">Students</div>
+            </div>
+            <div class="stat-card yellow">
+                <div class="stat-card-num"><?= $pendingOrders ?></div>
+                <div class="stat-card-label">Pending Orders</div>
+            </div>
+        </div>
+
+        <?php if($lowStock > 0): ?>
+        <div class="alert alert-danger" style="margin-bottom:20px;"><i class="fas fa-exclamation-triangle"></i> ⚠️ <?= $lowStock ?> products have low stock! <a href="products.php" style="color:var(--danger); font-weight:800;">Review now →</a></div>
+        <?php endif; ?>
+
+        <!-- Recent Orders -->
+        <div class="data-table">
+            <div class="table-header">
+                <h3>📦 Recent Orders</h3>
+                <a href="orders.php" class="btn-sm btn-info">View All</a>
+            </div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Order ID</th>
+                        <th>Student</th>
+                        <th>Room</th>
+                        <th>Amount</th>
+                        <th>Payment</th>
+                        <th>Date</th>
+                        <th>Status</th>
+                        <th>Action</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php while($order = $recentOrders->fetch_assoc()): ?>
+                    <tr>
+                        <td><strong style="font-family:'Space Mono',monospace;">#<?= str_pad($order['id'],5,'0',STR_PAD_LEFT) ?></strong></td>
+                        <td><?= htmlspecialchars($order['student_name']) ?></td>
+                        <td><?= htmlspecialchars($order['delivery_room']) ?></td>
+                        <td><strong style="color:var(--primary); font-family:'Space Mono',monospace;"><?= formatPrice($order['total_amount']) ?></strong></td>
+                        <td><?= ucfirst($order['payment_method']) ?></td>
+                        <td><?= date('d M, h:i A', strtotime($order['created_at'])) ?></td>
+                        <td><span class="order-status status-<?= $order['status'] ?>"><?= ucfirst($order['status']) ?></span></td>
+                        <td>
+                            <form method="POST" style="display:flex; gap:4px;">
+                                <input type="hidden" name="order_id" value="<?= $order['id'] ?>">
+                                <select name="status" style="padding:5px 8px; border:1px solid var(--border); border-radius:8px; font-family:'Nunito',sans-serif; font-size:0.78rem;">
+                                    <option value="pending" <?= $order['status']==='pending'?'selected':'' ?>>Pending</option>
+                                    <option value="confirmed" <?= $order['status']==='confirmed'?'selected':'' ?>>Confirmed</option>
+                                    <option value="preparing" <?= $order['status']==='preparing'?'selected':'' ?>>Preparing</option>
+                                    <option value="delivered" <?= $order['status']==='delivered'?'selected':'' ?>>Delivered</option>
+                                    <option value="cancelled" <?= $order['status']==='cancelled'?'selected':'' ?>>Cancelled</option>
+                                </select>
+                                <button type="submit" name="update_status" class="btn-sm btn-success">✓</button>
+                            </form>
+                        </td>
+                    </tr>
+                    <?php endwhile; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+<?php include '../includes/footer.php'; ?>
+
+
+
+=========================================================================
+FILE: admin\orders.php
+=========================================================================
+<?php
+require_once '../includes/config.php';
+$pageTitle = 'Manage Orders';
+if (!isLoggedIn() || !isAdmin()) redirect('../login.php');
+
+// Update status
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && isset($_POST['update_status'])) {
+    $oid = (int)$_POST['order_id'];
+    $status = sanitize($conn, $_POST['status']);
+    $conn->query("UPDATE orders SET status='$status' WHERE id=$oid");
+    redirect('orders.php');
+}
+
+$filter = sanitize($conn, $_GET['status'] ?? '');
+$where = $filter ? "WHERE o.status='$filter'" : '';
+$orders = $conn->query("SELECT o.*, u.name as student_name, u.phone FROM orders o JOIN users u ON o.user_id=u.id $where ORDER BY o.created_at DESC");
+$statusCounts = $conn->query("SELECT status, COUNT(*) as c FROM orders GROUP BY status");
+$counts = [];
+while($r = $statusCounts->fetch_assoc()) $counts[$r['status']] = $r['c'];
+?>
+<?php include '../includes/header.php'; ?>
+<div class="admin-layout">
+    <div class="admin-sidebar">
+        <a href="dashboard.php" class="sidebar-link"><i class="fas fa-tachometer-alt"></i> Dashboard</a>
+        <a href="orders.php" class="sidebar-link active"><i class="fas fa-shopping-bag"></i> Orders</a>
+        <a href="products.php" class="sidebar-link"><i class="fas fa-box"></i> Products</a>
+        <a href="categories.php" class="sidebar-link"><i class="fas fa-tags"></i> Categories</a>
+        <a href="students.php" class="sidebar-link"><i class="fas fa-users"></i> Students</a>
+        <div class="sidebar-title">Quick Links</div>
+        <a href="../index.php" class="sidebar-link"><i class="fas fa-store"></i> View Shop</a>
+        <a href="../logout.php" class="sidebar-link"><i class="fas fa-sign-out-alt"></i> Logout</a>
+    </div>
+    <div class="admin-content">
+        <h1 class="admin-page-title">🛍️ Orders Management</h1>
+
+        <!-- Filter Tabs -->
+        <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:24px;">
+            <a href="orders.php" class="pay-opt <?= !$filter?'active':'' ?>" style="text-decoration:none; min-width:auto;">All (<?= array_sum($counts) ?>)</a>
+            <?php foreach(['pending','confirmed','preparing','delivered','cancelled'] as $s): ?>
+            <a href="orders.php?status=<?= $s ?>" class="pay-opt <?= $filter===$s?'active':'' ?>" style="text-decoration:none; min-width:auto;">
+                <?= ucfirst($s) ?> (<?= $counts[$s] ?? 0 ?>)
+            </a>
+            <?php endforeach; ?>
+        </div>
+
+        <div class="data-table">
+            <div class="table-header">
+                <h3>Orders (<?= $orders->num_rows ?>)</h3>
+            </div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>Order ID</th>
+                        <th>Student</th>
+                        <th>Room</th>
+                        <th>Items</th>
+                        <th>Amount</th>
+                        <th>Payment</th>
+                        <th>Date</th>
+                        <th>Status</th>
+                        <th>Update</th>
+                    </tr>
+                </thead>
+                <tbody>
+                <?php if($orders->num_rows == 0): ?>
+                    <tr><td colspan="9" style="text-align:center; padding:40px; color:var(--text-muted);">No orders found</td></tr>
+                <?php else: while($order = $orders->fetch_assoc()): 
+                    $itemCount = $conn->query("SELECT SUM(quantity) as c FROM order_items WHERE order_id={$order['id']}")->fetch_assoc()['c'];
+                ?>
+                    <tr>
+                        <td><strong style="font-family:'Space Mono',monospace;">#<?= str_pad($order['id'],5,'0',STR_PAD_LEFT) ?></strong></td>
+                        <td>
+                            <strong><?= htmlspecialchars($order['student_name']) ?></strong>
+                            <?php if($order['phone']): ?><div style="font-size:0.75rem; color:var(--text-muted);"><?= $order['phone'] ?></div><?php endif; ?>
+                        </td>
+                        <td>🏠 <?= htmlspecialchars($order['delivery_room']) ?></td>
+                        <td><?= $itemCount ?> item(s)</td>
+                        <td><strong style="color:var(--primary); font-family:'Space Mono',monospace;"><?= formatPrice($order['total_amount']) ?></strong></td>
+                        <td><?= ucfirst($order['payment_method']) ?></td>
+                        <td><?= date('d M, h:i A', strtotime($order['created_at'])) ?></td>
+                        <td><span class="order-status status-<?= $order['status'] ?>"><?= ucfirst($order['status']) ?></span></td>
+                        <td>
+                            <form method="POST" style="display:flex; gap:4px;">
+                                <input type="hidden" name="order_id" value="<?= $order['id'] ?>">
+                                <select name="status" style="padding:5px 8px; border:1px solid var(--border); border-radius:8px; font-family:'Nunito',sans-serif; font-size:0.78rem;">
+                                    <?php foreach(['pending','confirmed','preparing','delivered','cancelled'] as $s): ?>
+                                    <option value="<?= $s ?>" <?= $order['status']===$s?'selected':'' ?>><?= ucfirst($s) ?></option>
+                                    <?php endforeach; ?>
+                                </select>
+                                <button type="submit" name="update_status" class="btn-sm btn-success">✓</button>
+                            </form>
+                        </td>
+                    </tr>
+                <?php endwhile; endif; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+<?php include '../includes/footer.php'; ?>
+
+
+
+=========================================================================
+FILE: admin\products.php
+=========================================================================
+<?php
+require_once '../includes/config.php';
+$pageTitle = 'Manage Products';
+if (!isLoggedIn() || !isAdmin()) redirect('../login.php');
+
+$msg = $err = '';
+
+// Add product
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'add') {
+    $name = sanitize($conn, $_POST['name']);
+    $cat = (int)$_POST['category_id'];
+    $desc = sanitize($conn, $_POST['description']);
+    $price = (float)$_POST['price'];
+    $stock = (int)$_POST['stock'];
+    $unit = sanitize($conn, $_POST['unit']);
+    if ($name && $cat && $price > 0) {
+        $conn->query("INSERT INTO products (category_id, name, description, price, stock, unit) VALUES ($cat, '$name', '$desc', $price, $stock, '$unit')");
+        $msg = 'Product added!';
+    } else $err = 'Fill all required fields';
+}
+
+// Delete
+if (isset($_GET['delete'])) {
+    $id = (int)$_GET['delete'];
+    $conn->query("DELETE FROM products WHERE id=$id");
+    redirect('products.php?msg=deleted');
+}
+
+// Toggle availability
+if (isset($_GET['toggle'])) {
+    $id = (int)$_GET['toggle'];
+    $conn->query("UPDATE products SET is_available = 1 - is_available WHERE id=$id");
+    redirect('products.php');
+}
+
+// Update stock
+if ($_SERVER['REQUEST_METHOD'] === 'POST' && ($_POST['action'] ?? '') === 'update_stock') {
+    $id = (int)$_POST['product_id'];
+    $stock = (int)$_POST['stock'];
+    $conn->query("UPDATE products SET stock=$stock WHERE id=$id");
+    $msg = 'Stock updated!';
+}
+
+$products = $conn->query("SELECT p.*, c.name as cat_name FROM products p JOIN categories c ON p.category_id=c.id ORDER BY p.id DESC");
+$categories = $conn->query("SELECT * FROM categories ORDER BY name");
+?>
+<?php include '../includes/header.php'; ?>
+<div class="admin-layout">
+    <div class="admin-sidebar">
+        <a href="dashboard.php" class="sidebar-link"><i class="fas fa-tachometer-alt"></i> Dashboard</a>
+        <a href="orders.php" class="sidebar-link"><i class="fas fa-shopping-bag"></i> Orders</a>
+        <a href="products.php" class="sidebar-link active"><i class="fas fa-box"></i> Products</a>
+        <a href="categories.php" class="sidebar-link"><i class="fas fa-tags"></i> Categories</a>
+        <a href="students.php" class="sidebar-link"><i class="fas fa-users"></i> Students</a>
+        <div class="sidebar-title">Quick Links</div>
+        <a href="../index.php" class="sidebar-link"><i class="fas fa-store"></i> View Shop</a>
+        <a href="../logout.php" class="sidebar-link"><i class="fas fa-sign-out-alt"></i> Logout</a>
+    </div>
+    <div class="admin-content">
+        <h1 class="admin-page-title">📦 Products Management</h1>
+        
+        <?php if($msg): ?><div class="alert alert-success"><i class="fas fa-check"></i> <?= $msg ?></div><?php endif; ?>
+        <?php if($err): ?><div class="alert alert-danger"><i class="fas fa-exclamation"></i> <?= $err ?></div><?php endif; ?>
+        <?php if(isset($_GET['msg'])): ?><div class="alert alert-success"><i class="fas fa-check"></i> Product deleted.</div><?php endif; ?>
+
+        <!-- Add Product Form -->
+        <div class="add-product-form">
+            <h3 style="font-size:1.1rem; font-weight:900; margin-bottom:20px;">➕ Add New Product</h3>
+            <form method="POST">
+                <input type="hidden" name="action" value="add">
+                <div style="display:grid; grid-template-columns: 2fr 1fr 1fr 1fr; gap:16px; margin-bottom:16px;">
+                    <div class="form-group" style="margin:0;">
+                        <label>Product Name *</label>
+                        <input type="text" name="name" placeholder="e.g. Maggi Noodles" required>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                        <label>Category *</label>
+                        <select name="category_id" required>
+                            <option value="">Select...</option>
+                            <?php $categories->data_seek(0); while($c = $categories->fetch_assoc()): ?>
+                            <option value="<?= $c['id'] ?>"><?= htmlspecialchars($c['name']) ?></option>
+                            <?php endwhile; ?>
+                        </select>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                        <label>Price (₹) *</label>
+                        <input type="number" name="price" min="0.01" step="0.01" placeholder="25.00" required>
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                        <label>Unit</label>
+                        <select name="unit">
+                            <option>piece</option><option>pack</option><option>plate</option>
+                            <option>cup</option><option>bottle</option><option>glass</option>
+                            <option>strip</option><option>sachet</option><option>loaf</option>
+                            <option>carton</option><option>set</option><option>ream</option>
+                        </select>
+                    </div>
+                </div>
+                <div style="display:grid; grid-template-columns: 3fr 1fr auto; gap:16px; align-items:end;">
+                    <div class="form-group" style="margin:0;">
+                        <label>Description</label>
+                        <input type="text" name="description" placeholder="Brief description...">
+                    </div>
+                    <div class="form-group" style="margin:0;">
+                        <label>Initial Stock *</label>
+                        <input type="number" name="stock" min="0" placeholder="100" required>
+                    </div>
+                    <button type="submit" class="btn-primary" style="height:46px; white-space:nowrap;">Add Product</button>
+                </div>
+            </form>
+        </div>
+
+        <!-- Products Table -->
+        <div class="data-table">
+            <div class="table-header">
+                <h3>All Products (<?= $products->num_rows ?>)</h3>
+            </div>
+            <table>
+                <thead>
+                    <tr>
+                        <th>#</th>
+                        <th>Product</th>
+                        <th>Category</th>
+                        <th>Price</th>
+                        <th>Stock</th>
+                        <th>Status</th>
+                        <th>Actions</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <?php while($p = $products->fetch_assoc()): ?>
+                    <tr>
+                        <td><?= $p['id'] ?></td>
+                        <td>
+                            <strong><?= htmlspecialchars($p['name']) ?></strong>
+                            <?php if($p['description']): ?>
+                            <div style="font-size:0.75rem; color:var(--text-muted);"><?= htmlspecialchars(substr($p['description'],0,50)) ?></div>
+                            <?php endif; ?>
+                        </td>
+                        <td><?= htmlspecialchars($p['cat_name']) ?></td>
+                        <td><strong style="font-family:'Space Mono',monospace; color:var(--primary);"><?= formatPrice($p['price']) ?></strong></td>
+                        <td>
+                            <form method="POST" style="display:flex; gap:6px; align-items:center;">
+                                <input type="hidden" name="action" value="update_stock">
+                                <input type="hidden" name="product_id" value="<?= $p['id'] ?>">
+                                <input type="number" name="stock" value="<?= $p['stock'] ?>" min="0" style="width:70px; padding:5px 8px; border:1.5px solid <?= $p['stock']<=5 ? 'var(--danger)':'var(--border)' ?>; border-radius:8px; font-family:'Nunito',sans-serif; font-weight:700; font-size:0.85rem; outline:none;">
+                                <button type="submit" class="btn-sm btn-success" title="Update stock">✓</button>
+                            </form>
+                        </td>
+                        <td>
+                            <span class="badge <?= $p['is_available'] ? 'badge-success' : 'badge-danger' ?>">
+                                <?= $p['is_available'] ? 'Active' : 'Hidden' ?>
+                            </span>
+                        </td>
+                        <td style="display:flex; gap:6px;">
+                            <a href="products.php?toggle=<?= $p['id'] ?>" class="btn-sm <?= $p['is_available'] ? 'btn-danger' : 'btn-success' ?>">
+                                <?= $p['is_available'] ? 'Hide' : 'Show' ?>
+                            </a>
+                            <a href="products.php?delete=<?= $p['id'] ?>" class="btn-sm btn-danger" onclick="return confirm('Delete this product?')">
+                                <i class="fas fa-trash"></i>
+                            </a>
+                        </td>
+                    </tr>
+                    <?php endwhile; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+<?php include '../includes/footer.php'; ?>
+
+
+
+=========================================================================
+FILE: admin\students.php
+=========================================================================
+<?php
+require_once '../includes/config.php';
+$pageTitle = 'Students';
+if (!isLoggedIn() || !isAdmin()) redirect('../login.php');
+
+$students = $conn->query("SELECT u.*, w.balance, (SELECT COUNT(*) FROM orders WHERE user_id=u.id) as order_count FROM users u LEFT JOIN wallet w ON w.user_id=u.id WHERE u.role='student' ORDER BY u.created_at DESC");
+?>
+<?php include '../includes/header.php'; ?>
+<div class="admin-layout">
+    <div class="admin-sidebar">
+        <a href="dashboard.php" class="sidebar-link"><i class="fas fa-tachometer-alt"></i> Dashboard</a>
+        <a href="orders.php" class="sidebar-link"><i class="fas fa-shopping-bag"></i> Orders</a>
+        <a href="products.php" class="sidebar-link"><i class="fas fa-box"></i> Products</a>
+        <a href="categories.php" class="sidebar-link"><i class="fas fa-tags"></i> Categories</a>
+        <a href="students.php" class="sidebar-link active"><i class="fas fa-users"></i> Students</a>
+        <div class="sidebar-title">Quick Links</div>
+        <a href="../index.php" class="sidebar-link"><i class="fas fa-store"></i> View Shop</a>
+        <a href="../logout.php" class="sidebar-link"><i class="fas fa-sign-out-alt"></i> Logout</a>
+    </div>
+    <div class="admin-content">
+        <h1 class="admin-page-title">👨‍🎓 Students</h1>
+        <div class="data-table">
+            <div class="table-header">
+                <h3>All Students (<?= $students->num_rows ?>)</h3>
+            </div>
+            <table>
+                <thead>
+                    <tr><th>#</th><th>Name</th><th>Email</th><th>Room</th><th>Phone</th><th>Wallet</th><th>Orders</th><th>Joined</th></tr>
+                </thead>
+                <tbody>
+                    <?php while($s = $students->fetch_assoc()): ?>
+                    <tr>
+                        <td><?= $s['id'] ?></td>
+                        <td><strong><?= htmlspecialchars($s['name']) ?></strong></td>
+                        <td><?= htmlspecialchars($s['email']) ?></td>
+                        <td><?= htmlspecialchars($s['room_number'] ?: '-') ?></td>
+                        <td><?= htmlspecialchars($s['phone'] ?: '-') ?></td>
+                        <td style="color:var(--success); font-weight:700; font-family:'Space Mono',monospace;"><?= formatPrice($s['balance'] ?? 0) ?></td>
+                        <td><?= $s['order_count'] ?></td>
+                        <td style="color:var(--text-muted); font-size:0.82rem;"><?= date('d M Y', strtotime($s['created_at'])) ?></td>
+                    </tr>
+                    <?php endwhile; ?>
+                </tbody>
+            </table>
+        </div>
+    </div>
+</div>
+<?php include '../includes/footer.php'; ?>
+
+
+
+=========================================================================
+FILE: ajax\cart.php
+=========================================================================
+<?php
+// ajax/cart.php
+require_once '../includes/config.php';
+header('Content-Type: application/json');
+
+if (!isLoggedIn()) {
+    echo json_encode(['success' => false, 'message' => 'Please login first']);
+    exit;
+}
+
+$user_id = $_SESSION['user_id'];
+$action = $_POST['action'] ?? '';
+$product_id = (int)($_POST['product_id'] ?? 0);
+
+if ($action === 'add') {
+    // Check product exists & in stock
+    $pq = $conn->query("SELECT id, name, stock FROM products WHERE id=$product_id AND is_available=1");
+    if (!$pq || $pq->num_rows === 0) {
+        echo json_encode(['success' => false, 'message' => 'Product not available']);
+        exit;
+    }
+    $product = $pq->fetch_assoc();
+    if ($product['stock'] <= 0) {
+        echo json_encode(['success' => false, 'message' => 'Out of stock!']);
+        exit;
+    }
+    // Add or increment
+    $existing = $conn->query("SELECT id, quantity FROM cart WHERE user_id=$user_id AND product_id=$product_id");
+    if ($existing->num_rows > 0) {
+        $row = $existing->fetch_assoc();
+        $newQty = $row['quantity'] + 1;
+        if ($newQty > $product['stock']) {
+            echo json_encode(['success' => false, 'message' => 'Max stock reached!']);
+            exit;
+        }
+        $conn->query("UPDATE cart SET quantity=$newQty WHERE user_id=$user_id AND product_id=$product_id");
+    } else {
+        $conn->query("INSERT INTO cart (user_id, product_id, quantity) VALUES ($user_id, $product_id, 1)");
+        $newQty = 1;
+    }
+    echo json_encode([
+        'success' => true,
+        'message' => $product['name'] . ' added to cart!',
+        'qty' => $newQty,
+        'cart_count' => getCartCount($conn, $user_id)
+    ]);
+
+} elseif ($action === 'update') {
+    $delta = (int)($_POST['delta'] ?? 0);
+    $existing = $conn->query("SELECT id, quantity FROM cart WHERE user_id=$user_id AND product_id=$product_id");
+    if ($existing->num_rows === 0) {
+        echo json_encode(['success' => false, 'message' => 'Item not in cart']);
+        exit;
+    }
+    $row = $existing->fetch_assoc();
+    $newQty = $row['quantity'] + $delta;
+    if ($newQty <= 0) {
+        $conn->query("DELETE FROM cart WHERE user_id=$user_id AND product_id=$product_id");
+        $newQty = 0;
+    } else {
+        // Check stock
+        $pq = $conn->query("SELECT stock FROM products WHERE id=$product_id");
+        $stock = $pq->fetch_assoc()['stock'];
+        if ($newQty > $stock) {
+            echo json_encode(['success' => false, 'message' => 'Max stock reached!', 'qty' => $row['quantity']]);
+            exit;
+        }
+        $conn->query("UPDATE cart SET quantity=$newQty WHERE user_id=$user_id AND product_id=$product_id");
+    }
+    echo json_encode([
+        'success' => true,
+        'qty' => $newQty,
+        'cart_count' => getCartCount($conn, $user_id)
+    ]);
+
+} elseif ($action === 'remove') {
+    $conn->query("DELETE FROM cart WHERE user_id=$user_id AND product_id=$product_id");
+    echo json_encode(['success' => true, 'cart_count' => getCartCount($conn, $user_id)]);
+
+} else {
+    echo json_encode(['success' => false, 'message' => 'Invalid action']);
+}
+?>
+
+
+
+=========================================================================
+FILE: ajax\clear_cart.php
+=========================================================================
+<?php
+require_once '../includes/config.php';
+if (!isLoggedIn()) redirect('../login.php');
+$conn->query("DELETE FROM cart WHERE user_id=" . $_SESSION['user_id']);
+redirect('../cart.php');
+?>
+
+
+
+=========================================================================
+FILE: ajax\review.php
+=========================================================================
+<?php
+// ajax/review.php
+require_once '../includes/config.php';
+header('Content-Type: application/json');
+
+if (!isLoggedIn()) {
+    echo json_encode(['success' => false, 'message' => 'Please login first']);
+    exit;
+}
+
+$user_id = $_SESSION['user_id'];
+$action = $_POST['action'] ?? '';
+
+if ($action === 'submit') {
+    $product_id = (int)($_POST['product_id'] ?? 0);
+    $order_id = (int)($_POST['order_id'] ?? 0);
+    $rating = (int)($_POST['rating'] ?? 0);
+    $review_text = sanitize($conn, $_POST['review_text'] ?? '');
+
+    // Validate rating
+    if ($rating < 1 || $rating > 5) {
+        echo json_encode(['success' => false, 'message' => 'Rating must be between 1 and 5']);
+        exit;
+    }
+
+    // Verify order belongs to user and is delivered
+    $order = $conn->query("SELECT id, status FROM orders WHERE id=$order_id AND user_id=$user_id")->fetch_assoc();
+    if (!$order) {
+        echo json_encode(['success' => false, 'message' => 'Order not found']);
+        exit;
+    }
+    if ($order['status'] !== 'delivered') {
+        echo json_encode(['success' => false, 'message' => 'You can only review delivered orders']);
+        exit;
+    }
+
+    // Verify product was in this order
+    $inOrder = $conn->query("SELECT id FROM order_items WHERE order_id=$order_id AND product_id=$product_id")->num_rows;
+    if (!$inOrder) {
+        echo json_encode(['success' => false, 'message' => 'Product not in this order']);
+        exit;
+    }
+
+    // Check if already reviewed
+    $exists = $conn->query("SELECT id FROM reviews WHERE user_id=$user_id AND product_id=$product_id AND order_id=$order_id")->num_rows;
+    if ($exists) {
+        echo json_encode(['success' => false, 'message' => 'You already reviewed this product for this order']);
+        exit;
+    }
+
+    // Insert review
+    $stmt = $conn->prepare("INSERT INTO reviews (user_id, product_id, order_id, rating, review_text) VALUES (?, ?, ?, ?, ?)");
+    $stmt->bind_param("iiiis", $user_id, $product_id, $order_id, $rating, $review_text);
+
+    if ($stmt->execute()) {
+        // Get updated average
+        $avg = $conn->query("SELECT AVG(rating) as avg_rating, COUNT(*) as cnt FROM reviews WHERE product_id=$product_id")->fetch_assoc();
+        echo json_encode([
+            'success' => true,
+            'message' => 'Review submitted successfully!',
+            'avg_rating' => round($avg['avg_rating'], 1),
+            'review_count' => (int)$avg['cnt']
+        ]);
+    } else {
+        echo json_encode(['success' => false, 'message' => 'Failed to submit review']);
+    }
+    $stmt->close();
+
+} else {
+    echo json_encode(['success' => false, 'message' => 'Invalid action']);
+}
+?>
+
+
+
+=========================================================================
+FILE: css\style.css
+=========================================================================
+/* ===== HOSTELCART STYLES ===== */
+@import url('https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&family=Space+Mono:wght@400;700&display=swap');
+
+:root {
+    --primary: #FF6B35;
+    --primary-dark: #e55a25;
+    --secondary: #2EC4B6;
+    --accent: #FFE66D;
+    --dark: #1A1A2E;
+    --dark2: #16213E;
+    --card-bg: #ffffff;
+    --bg: #F8F9FF;
+    --text: #2d2d2d;
+    --text-muted: #888;
+    --border: #e8e8f0;
+    --success: #4CAF50;
+    --warning: #FF9800;
+    --danger: #f44336;
+    --radius: 16px;
+    --shadow: 0 4px 20px rgba(0,0,0,0.08);
+    --shadow-hover: 0 8px 30px rgba(255,107,53,0.2);
+}
+
+* { margin: 0; padding: 0; box-sizing: border-box; }
+
+body {
+    font-family: 'Nunito', sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+}
+
+/* NAVBAR */
+.navbar {
+    background: var(--dark);
+    position: sticky;
+    top: 0;
+    z-index: 1000;
+    padding: 0;
+    box-shadow: 0 2px 20px rgba(0,0,0,0.3);
+}
+.nav-inner {
+    max-width: 1300px;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    padding: 12px 20px;
+}
+.brand {
+    text-decoration: none;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-shrink: 0;
+}
+.brand-icon { font-size: 1.8rem; }
+.brand-text {
+    font-size: 1.4rem;
+    font-weight: 900;
+    color: white;
+    letter-spacing: -0.5px;
+}
+.brand-text span { color: var(--primary); }
+.nav-search { flex: 1; max-width: 500px; }
+.search-box {
+    display: flex;
+    align-items: center;
+    background: rgba(255,255,255,0.1);
+    border: 1.5px solid rgba(255,255,255,0.15);
+    border-radius: 50px;
+    padding: 8px 16px;
+    gap: 10px;
+    transition: all 0.2s;
+}
+.search-box:focus-within {
+    background: white;
+    border-color: var(--primary);
+}
+.search-box i { color: rgba(255,255,255,0.5); transition: 0.2s; }
+.search-box:focus-within i { color: var(--primary); }
+.search-box input {
+    flex: 1;
+    background: none;
+    border: none;
+    outline: none;
+    color: white;
+    font-family: 'Nunito', sans-serif;
+    font-size: 0.9rem;
+}
+.search-box:focus-within input { color: var(--text); }
+.search-box input::placeholder { color: rgba(255,255,255,0.4); }
+.search-box:focus-within input::placeholder { color: var(--text-muted); }
+.search-box button {
+    background: var(--primary);
+    color: white;
+    border: none;
+    border-radius: 30px;
+    padding: 5px 16px;
+    font-family: 'Nunito', sans-serif;
+    font-weight: 700;
+    cursor: pointer;
+    font-size: 0.85rem;
+    transition: 0.2s;
+}
+.search-box button:hover { background: var(--primary-dark); }
+.nav-actions {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-shrink: 0;
+}
+.wallet-badge {
+    background: rgba(78,205,196,0.15);
+    border: 1px solid rgba(78,205,196,0.3);
+    color: var(--secondary);
+    padding: 7px 14px;
+    border-radius: 30px;
+    font-weight: 700;
+    font-size: 0.85rem;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.cart-btn {
+    position: relative;
+    background: var(--primary);
+    color: white;
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    text-decoration: none;
+    font-size: 1rem;
+    transition: 0.2s;
+}
+.cart-btn:hover { background: var(--primary-dark); transform: scale(1.05); }
+.cart-badge {
+    position: absolute;
+    top: -5px;
+    right: -5px;
+    background: var(--accent);
+    color: var(--dark);
+    width: 18px;
+    height: 18px;
+    border-radius: 50%;
+    font-size: 0.65rem;
+    font-weight: 900;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+}
+.user-dropdown { position: relative; }
+.user-btn {
+    background: rgba(255,255,255,0.1);
+    border: 1.5px solid rgba(255,255,255,0.15);
+    color: white;
+    border-radius: 30px;
+    padding: 7px 14px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-family: 'Nunito', sans-serif;
+    font-weight: 700;
+    font-size: 0.85rem;
+    transition: 0.2s;
+}
+.user-btn:hover { background: rgba(255,255,255,0.15); }
+.avatar {
+    width: 28px;
+    height: 28px;
+    background: var(--primary);
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-weight: 900;
+    font-size: 0.8rem;
+}
+.dropdown-menu {
+    display: none;
+    position: absolute;
+    top: 100%;
+    right: 0;
+    background: white;
+    border-radius: var(--radius);
+    box-shadow: 0 10px 40px rgba(0,0,0,0.15);
+    min-width: 180px;
+    overflow: visible;
+    z-index: 999;
+    animation: dropdownFadeIn 0.15s ease;
+    padding-top: 5px;
+}
+@keyframes dropdownFadeIn {
+    from { opacity: 0; transform: translateY(-5px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+/* Bridge pseudo-element to prevent hover gap */
+.dropdown-menu::before {
+    content: '';
+    position: absolute;
+    top: -15px;
+    right: 0;
+    width: 100%;
+    height: 20px;
+}
+.user-dropdown:hover .dropdown-menu,
+.user-dropdown.open .dropdown-menu { display: block; }
+.dropdown-menu a {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 12px 16px;
+    text-decoration: none;
+    color: var(--text);
+    font-weight: 600;
+    font-size: 0.9rem;
+    transition: 0.15s;
+}
+.dropdown-menu a:hover { background: var(--bg); color: var(--primary); }
+.dropdown-menu hr { border: none; border-top: 1px solid var(--border); margin: 4px 0; }
+.btn-login, .btn-register {
+    padding: 9px 20px;
+    border-radius: 30px;
+    font-family: 'Nunito', sans-serif;
+    font-weight: 700;
+    font-size: 0.9rem;
+    cursor: pointer;
+    text-decoration: none;
+    transition: 0.2s;
+}
+.btn-login {
+    background: transparent;
+    border: 2px solid rgba(255,255,255,0.3);
+    color: white;
+}
+.btn-login:hover { border-color: white; background: rgba(255,255,255,0.1); }
+.btn-register {
+    background: var(--primary);
+    border: 2px solid var(--primary);
+    color: white;
+}
+.btn-register:hover { background: var(--primary-dark); }
+
+/* HERO */
+.hero {
+    background: linear-gradient(135deg, var(--dark) 0%, var(--dark2) 50%, #0F3460 100%);
+    padding: 70px 20px;
+    text-align: center;
+    position: relative;
+    overflow: hidden;
+}
+.hero::before {
+    content: '';
+    position: absolute;
+    top: -50%;
+    left: -20%;
+    width: 500px;
+    height: 500px;
+    background: radial-gradient(circle, rgba(255,107,53,0.15) 0%, transparent 70%);
+    border-radius: 50%;
+}
+.hero::after {
+    content: '';
+    position: absolute;
+    bottom: -50%;
+    right: -10%;
+    width: 400px;
+    height: 400px;
+    background: radial-gradient(circle, rgba(46,196,182,0.12) 0%, transparent 70%);
+    border-radius: 50%;
+}
+.hero-content { position: relative; z-index: 1; max-width: 700px; margin: 0 auto; }
+.hero-tag {
+    display: inline-block;
+    background: rgba(255,107,53,0.15);
+    color: var(--primary);
+    border: 1px solid rgba(255,107,53,0.3);
+    border-radius: 30px;
+    padding: 6px 18px;
+    font-size: 0.85rem;
+    font-weight: 700;
+    margin-bottom: 20px;
+    letter-spacing: 0.5px;
+}
+.hero h1 {
+    font-size: 3rem;
+    font-weight: 900;
+    color: white;
+    line-height: 1.1;
+    margin-bottom: 16px;
+}
+.hero h1 span { color: var(--primary); }
+.hero p {
+    color: rgba(255,255,255,0.65);
+    font-size: 1.1rem;
+    margin-bottom: 32px;
+}
+.hero-btns { display: flex; gap: 14px; justify-content: center; }
+.btn-primary {
+    background: var(--primary);
+    color: white;
+    padding: 14px 32px;
+    border-radius: 50px;
+    font-family: 'Nunito', sans-serif;
+    font-weight: 800;
+    font-size: 1rem;
+    border: none;
+    cursor: pointer;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    transition: 0.2s;
+}
+.btn-primary:hover { background: var(--primary-dark); transform: translateY(-2px); box-shadow: 0 8px 25px rgba(255,107,53,0.4); }
+.btn-outline-white {
+    background: transparent;
+    color: white;
+    padding: 13px 30px;
+    border-radius: 50px;
+    border: 2px solid rgba(255,255,255,0.3);
+    font-family: 'Nunito', sans-serif;
+    font-weight: 700;
+    font-size: 1rem;
+    cursor: pointer;
+    text-decoration: none;
+    transition: 0.2s;
+}
+.btn-outline-white:hover { border-color: white; background: rgba(255,255,255,0.08); }
+
+/* STATS */
+.stats-bar {
+    background: white;
+    border-bottom: 1px solid var(--border);
+}
+.stats-inner {
+    max-width: 1300px;
+    margin: 0 auto;
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    padding: 0 20px;
+}
+.stat-item {
+    padding: 20px;
+    text-align: center;
+    border-right: 1px solid var(--border);
+}
+.stat-item:last-child { border: none; }
+.stat-num {
+    font-size: 1.8rem;
+    font-weight: 900;
+    color: var(--primary);
+    font-family: 'Space Mono', monospace;
+}
+.stat-label {
+    font-size: 0.8rem;
+    color: var(--text-muted);
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+
+/* MAIN CONTAINER */
+.container {
+    max-width: 1300px;
+    margin: 0 auto;
+    padding: 0 20px;
+}
+
+/* SECTION */
+.section { padding: 50px 0; }
+.section-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 30px;
+}
+.section-title {
+    font-size: 1.6rem;
+    font-weight: 900;
+    color: var(--dark);
+}
+.section-title span { color: var(--primary); }
+.see-all {
+    color: var(--primary);
+    font-weight: 700;
+    text-decoration: none;
+    font-size: 0.9rem;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+.see-all:hover { text-decoration: underline; }
+
+/* CATEGORIES */
+.categories-grid {
+    display: grid;
+    grid-template-columns: repeat(8, 1fr);
+    gap: 14px;
+}
+.cat-card {
+    background: white;
+    border-radius: var(--radius);
+    padding: 20px 12px;
+    text-align: center;
+    cursor: pointer;
+    text-decoration: none;
+    transition: 0.25s;
+    border: 2px solid transparent;
+    box-shadow: var(--shadow);
+}
+.cat-card:hover {
+    transform: translateY(-4px);
+    box-shadow: var(--shadow-hover);
+    border-color: var(--primary);
+}
+.cat-card.active { border-color: var(--primary); background: #fff5f0; }
+.cat-icon { font-size: 2rem; margin-bottom: 8px; display: block; }
+.cat-name {
+    font-size: 0.75rem;
+    font-weight: 800;
+    color: var(--text);
+    line-height: 1.3;
+}
+.cat-count {
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    margin-top: 3px;
+}
+
+/* PRODUCTS GRID */
+.products-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 20px;
+}
+.product-card {
+    background: white;
+    border-radius: var(--radius);
+    overflow: hidden;
+    box-shadow: var(--shadow);
+    transition: 0.25s;
+    border: 1px solid var(--border);
+    display: flex;
+    flex-direction: column;
+}
+.product-card:hover {
+    transform: translateY(-5px);
+    box-shadow: 0 12px 35px rgba(0,0,0,0.12);
+}
+.product-img {
+    height: 160px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 4rem;
+    background: linear-gradient(135deg, #f8f9ff, #eef0ff);
+    position: relative;
+}
+.product-badge {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    background: var(--primary);
+    color: white;
+    font-size: 0.7rem;
+    font-weight: 800;
+    padding: 3px 10px;
+    border-radius: 20px;
+}
+.out-of-stock-overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(0,0,0,0.4);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: white;
+    font-weight: 800;
+    font-size: 0.9rem;
+}
+.product-body {
+    padding: 14px;
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+}
+.product-cat {
+    font-size: 0.7rem;
+    color: var(--primary);
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 5px;
+}
+.product-name {
+    font-size: 0.95rem;
+    font-weight: 800;
+    color: var(--dark);
+    margin-bottom: 5px;
+    line-height: 1.3;
+}
+.product-desc {
+    font-size: 0.78rem;
+    color: var(--text-muted);
+    margin-bottom: 12px;
+    flex: 1;
+    line-height: 1.4;
+}
+.product-footer {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+.product-price {
+    font-size: 1.15rem;
+    font-weight: 900;
+    color: var(--primary);
+    font-family: 'Space Mono', monospace;
+}
+.product-unit {
+    font-size: 0.7rem;
+    color: var(--text-muted);
+    font-weight: 600;
+}
+.add-btn {
+    background: var(--primary);
+    color: white;
+    border: none;
+    border-radius: 10px;
+    padding: 9px 16px;
+    font-family: 'Nunito', sans-serif;
+    font-weight: 800;
+    font-size: 0.85rem;
+    cursor: pointer;
+    transition: 0.2s;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    white-space: nowrap;
+}
+.add-btn:hover { background: var(--primary-dark); transform: scale(1.03); }
+.add-btn:disabled { background: #ccc; cursor: not-allowed; transform: none; }
+.qty-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+.qty-btn {
+    width: 30px;
+    height: 30px;
+    border-radius: 8px;
+    border: 2px solid var(--primary);
+    background: white;
+    color: var(--primary);
+    font-size: 1.1rem;
+    font-weight: 900;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: 0.15s;
+}
+.qty-btn:hover { background: var(--primary); color: white; }
+.qty-num {
+    font-size: 1rem;
+    font-weight: 900;
+    min-width: 24px;
+    text-align: center;
+}
+
+/* CART PAGE */
+.cart-layout {
+    display: grid;
+    grid-template-columns: 1fr 360px;
+    gap: 24px;
+    align-items: start;
+}
+.cart-items { background: white; border-radius: var(--radius); box-shadow: var(--shadow); overflow: hidden; }
+.cart-header {
+    padding: 20px 24px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.cart-header h2 { font-size: 1.3rem; font-weight: 900; }
+.cart-item {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 18px 24px;
+    border-bottom: 1px solid var(--border);
+    transition: 0.2s;
+}
+.cart-item:hover { background: #fffaf8; }
+.cart-item-icon {
+    width: 64px;
+    height: 64px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, #f8f9ff, #eef0ff);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 2rem;
+    flex-shrink: 0;
+}
+.cart-item-info { flex: 1; }
+.cart-item-name { font-weight: 800; font-size: 0.95rem; margin-bottom: 3px; }
+.cart-item-price { color: var(--primary); font-weight: 700; font-size: 0.9rem; font-family: 'Space Mono', monospace; }
+.cart-item-subtotal { font-weight: 900; font-size: 1rem; color: var(--dark); font-family: 'Space Mono', monospace; }
+.cart-item-remove {
+    background: none;
+    border: none;
+    color: var(--danger);
+    cursor: pointer;
+    font-size: 1rem;
+    padding: 6px;
+    border-radius: 8px;
+    transition: 0.15s;
+}
+.cart-item-remove:hover { background: #ffebee; }
+.cart-empty {
+    padding: 60px;
+    text-align: center;
+    color: var(--text-muted);
+}
+.cart-empty .emoji { font-size: 4rem; margin-bottom: 16px; }
+.cart-empty p { font-weight: 600; font-size: 1.1rem; }
+
+/* ORDER SUMMARY */
+.order-summary {
+    background: white;
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 24px;
+    position: sticky;
+    top: 90px;
+}
+.order-summary h3 { font-size: 1.2rem; font-weight: 900; margin-bottom: 20px; }
+.summary-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 10px 0;
+    font-size: 0.9rem;
+    color: var(--text-muted);
+    border-bottom: 1px solid var(--border);
+}
+.summary-row:last-of-type { border: none; }
+.summary-row.total {
+    font-size: 1.1rem;
+    font-weight: 900;
+    color: var(--dark);
+    border-top: 2px solid var(--border);
+    padding-top: 14px;
+    margin-top: 6px;
+}
+.summary-row.total span:last-child { color: var(--primary); font-family: 'Space Mono', monospace; }
+.payment-methods { margin: 20px 0; }
+.payment-methods label {
+    font-size: 0.85rem;
+    font-weight: 800;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    display: block;
+    margin-bottom: 10px;
+}
+.pay-options { display: flex; gap: 8px; }
+.pay-opt {
+    flex: 1;
+    padding: 10px;
+    border: 2px solid var(--border);
+    border-radius: 12px;
+    text-align: center;
+    cursor: pointer;
+    font-size: 0.8rem;
+    font-weight: 700;
+    transition: 0.15s;
+}
+.pay-opt:hover, .pay-opt.active {
+    border-color: var(--primary);
+    background: #fff5f0;
+    color: var(--primary);
+}
+.pay-opt input { display: none; }
+.checkout-btn {
+    width: 100%;
+    background: var(--primary);
+    color: white;
+    border: none;
+    border-radius: 14px;
+    padding: 16px;
+    font-family: 'Nunito', sans-serif;
+    font-weight: 900;
+    font-size: 1.1rem;
+    cursor: pointer;
+    transition: 0.2s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    margin-top: 16px;
+}
+.checkout-btn:hover { background: var(--primary-dark); transform: translateY(-2px); box-shadow: 0 8px 25px rgba(255,107,53,0.35); }
+
+/* FORMS */
+.auth-page {
+    min-height: calc(100vh - 70px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 20px;
+    background: linear-gradient(135deg, var(--dark) 0%, var(--dark2) 100%);
+}
+.auth-card {
+    background: white;
+    border-radius: 24px;
+    padding: 40px;
+    width: 100%;
+    max-width: 440px;
+    box-shadow: 0 20px 60px rgba(0,0,0,0.3);
+}
+.auth-logo {
+    text-align: center;
+    margin-bottom: 28px;
+}
+.auth-logo .emoji { font-size: 3rem; }
+.auth-logo h1 {
+    font-size: 1.8rem;
+    font-weight: 900;
+    color: var(--dark);
+    margin-top: 10px;
+}
+.auth-logo p { color: var(--text-muted); font-size: 0.9rem; margin-top: 5px; }
+.form-group { margin-bottom: 18px; }
+.form-group label {
+    display: block;
+    font-weight: 800;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    margin-bottom: 7px;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+.form-group input, .form-group select, .form-group textarea {
+    width: 100%;
+    padding: 13px 16px;
+    border: 2px solid var(--border);
+    border-radius: 12px;
+    font-family: 'Nunito', sans-serif;
+    font-size: 0.95rem;
+    font-weight: 600;
+    color: var(--text);
+    outline: none;
+    transition: 0.2s;
+    background: var(--bg);
+}
+.form-group input:focus, .form-group select:focus, .form-group textarea:focus {
+    border-color: var(--primary);
+    background: white;
+}
+.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+.form-submit {
+    width: 100%;
+    background: var(--primary);
+    color: white;
+    border: none;
+    border-radius: 12px;
+    padding: 15px;
+    font-family: 'Nunito', sans-serif;
+    font-weight: 900;
+    font-size: 1rem;
+    cursor: pointer;
+    transition: 0.2s;
+    margin-top: 6px;
+}
+.form-submit:hover { background: var(--primary-dark); transform: translateY(-1px); }
+.auth-link {
+    text-align: center;
+    margin-top: 20px;
+    font-size: 0.9rem;
+    color: var(--text-muted);
+}
+.auth-link a { color: var(--primary); font-weight: 800; text-decoration: none; }
+.alert {
+    padding: 12px 16px;
+    border-radius: 12px;
+    font-weight: 700;
+    font-size: 0.9rem;
+    margin-bottom: 16px;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+.alert-danger { background: #ffebee; color: var(--danger); border: 1px solid #ffcdd2; }
+.alert-success { background: #e8f5e9; color: var(--success); border: 1px solid #c8e6c9; }
+
+/* ORDERS PAGE */
+.orders-list { display: flex; flex-direction: column; gap: 16px; }
+.order-card {
+    background: white;
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+    border: 1px solid var(--border);
+    transition: 0.2s;
+}
+.order-card:hover { box-shadow: 0 8px 30px rgba(0,0,0,0.1); }
+.order-card-header {
+    padding: 16px 20px;
+    background: linear-gradient(135deg, #f8f9ff, #fff);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--border);
+}
+.order-id {
+    font-family: 'Space Mono', monospace;
+    font-weight: 700;
+    font-size: 0.9rem;
+    color: var(--text-muted);
+}
+.order-status {
+    padding: 5px 14px;
+    border-radius: 30px;
+    font-size: 0.8rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+.status-pending { background: #FFF3E0; color: #E65100; }
+.status-confirmed { background: #E3F2FD; color: #1565C0; }
+.status-preparing { background: #F3E5F5; color: #6A1B9A; }
+.status-delivered { background: #E8F5E9; color: #2E7D32; }
+.status-cancelled { background: #FFEBEE; color: #B71C1C; }
+.order-card-body { padding: 16px 20px; }
+.order-meta {
+    display: flex;
+    gap: 20px;
+    align-items: center;
+    flex-wrap: wrap;
+}
+.order-meta-item {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 0.85rem;
+    color: var(--text-muted);
+    font-weight: 600;
+}
+.order-meta-item i { color: var(--primary); }
+.order-total-amount {
+    font-size: 1.3rem;
+    font-weight: 900;
+    color: var(--primary);
+    font-family: 'Space Mono', monospace;
+}
+.order-items-preview {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+}
+.order-item-tag {
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 5px 10px;
+    font-size: 0.78rem;
+    font-weight: 700;
+    color: var(--text);
+}
+
+/* ADMIN STYLES */
+.admin-layout {
+    display: grid;
+    grid-template-columns: 240px 1fr;
+    min-height: calc(100vh - 65px);
+}
+.admin-sidebar {
+    background: var(--dark);
+    padding: 20px 0;
+    position: sticky;
+    top: 65px;
+    height: calc(100vh - 65px);
+}
+.sidebar-title {
+    color: rgba(255,255,255,0.4);
+    font-size: 0.7rem;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 1px;
+    padding: 8px 20px;
+    margin-top: 10px;
+}
+.sidebar-link {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 13px 20px;
+    color: rgba(255,255,255,0.7);
+    text-decoration: none;
+    font-weight: 700;
+    font-size: 0.9rem;
+    transition: 0.15s;
+}
+.sidebar-link:hover, .sidebar-link.active {
+    background: rgba(255,107,53,0.15);
+    color: var(--primary);
+}
+.sidebar-link i { width: 18px; text-align: center; }
+.admin-content { padding: 30px; background: var(--bg); }
+.admin-page-title {
+    font-size: 1.8rem;
+    font-weight: 900;
+    margin-bottom: 24px;
+    color: var(--dark);
+}
+.stats-cards {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 16px;
+    margin-bottom: 30px;
+}
+.stat-card {
+    background: white;
+    border-radius: var(--radius);
+    padding: 20px;
+    box-shadow: var(--shadow);
+    border-left: 4px solid var(--primary);
+}
+.stat-card.green { border-color: var(--success); }
+.stat-card.blue { border-color: var(--secondary); }
+.stat-card.yellow { border-color: var(--warning); }
+.stat-card-num {
+    font-size: 2rem;
+    font-weight: 900;
+    color: var(--dark);
+    font-family: 'Space Mono', monospace;
+}
+.stat-card-label { font-size: 0.85rem; color: var(--text-muted); font-weight: 700; margin-top: 4px; }
+.data-table {
+    background: white;
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    overflow: hidden;
+}
+.table-header {
+    padding: 18px 24px;
+    border-bottom: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+}
+.table-header h3 { font-size: 1.1rem; font-weight: 900; }
+table { width: 100%; border-collapse: collapse; }
+thead tr { background: var(--bg); }
+th {
+    padding: 12px 16px;
+    text-align: left;
+    font-size: 0.78rem;
+    font-weight: 800;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+}
+td { padding: 14px 16px; border-bottom: 1px solid var(--border); font-size: 0.9rem; }
+tr:hover td { background: #fafafa; }
+tr:last-child td { border: none; }
+.badge { padding: 4px 12px; border-radius: 20px; font-size: 0.75rem; font-weight: 800; }
+.badge-success { background: #e8f5e9; color: var(--success); }
+.badge-danger { background: #ffebee; color: var(--danger); }
+.btn-sm {
+    padding: 7px 14px;
+    border-radius: 8px;
+    font-family: 'Nunito', sans-serif;
+    font-weight: 700;
+    font-size: 0.8rem;
+    cursor: pointer;
+    border: none;
+    transition: 0.15s;
+}
+.btn-danger { background: #ffebee; color: var(--danger); }
+.btn-danger:hover { background: var(--danger); color: white; }
+.btn-success { background: #e8f5e9; color: var(--success); }
+.btn-success:hover { background: var(--success); color: white; }
+.btn-info { background: #e3f2fd; color: #1565C0; }
+.btn-info:hover { background: #1565C0; color: white; }
+.add-product-form {
+    background: white;
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 28px;
+    margin-bottom: 24px;
+}
+
+/* TOAST */
+.toast {
+    position: fixed;
+    bottom: 30px;
+    right: 30px;
+    background: var(--dark);
+    color: white;
+    padding: 14px 22px;
+    border-radius: 12px;
+    font-weight: 700;
+    font-size: 0.95rem;
+    z-index: 9999;
+    transform: translateY(100px);
+    opacity: 0;
+    transition: 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    box-shadow: 0 8px 30px rgba(0,0,0,0.3);
+    max-width: 320px;
+}
+.toast.show { transform: translateY(0); opacity: 1; }
+.toast.success { background: var(--success); }
+.toast.error { background: var(--danger); }
+
+/* FOOTER */
+.footer {
+    background: var(--dark);
+    margin-top: 60px;
+}
+.footer-inner {
+    max-width: 1300px;
+    margin: 0 auto;
+    padding: 30px 20px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 20px;
+}
+.footer-brand span { color: white; font-weight: 900; font-size: 1.1rem; }
+.footer-brand p { color: rgba(255,255,255,0.4); font-size: 0.85rem; margin-top: 4px; }
+.footer-links { display: flex; gap: 20px; }
+.footer-links a { color: rgba(255,255,255,0.5); text-decoration: none; font-weight: 600; font-size: 0.9rem; transition: 0.15s; }
+.footer-links a:hover { color: var(--primary); }
+.footer-copy p { color: rgba(255,255,255,0.35); font-size: 0.8rem; }
+
+/* PAGE HEADER */
+.page-header {
+    background: white;
+    border-bottom: 1px solid var(--border);
+    padding: 24px 0;
+    margin-bottom: 30px;
+}
+.page-header h1 { font-size: 1.8rem; font-weight: 900; color: var(--dark); }
+.page-header p { color: var(--text-muted); margin-top: 4px; }
+.breadcrumb { display: flex; align-items: center; gap: 8px; font-size: 0.85rem; color: var(--text-muted); margin-bottom: 8px; }
+.breadcrumb a { color: var(--primary); text-decoration: none; font-weight: 600; }
+
+/* FILTER BAR */
+.filter-bar {
+    background: white;
+    border-radius: var(--radius);
+    padding: 16px 20px;
+    margin-bottom: 24px;
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    flex-wrap: wrap;
+    box-shadow: var(--shadow);
+}
+.filter-bar select {
+    padding: 9px 14px;
+    border: 2px solid var(--border);
+    border-radius: 10px;
+    font-family: 'Nunito', sans-serif;
+    font-weight: 700;
+    font-size: 0.88rem;
+    outline: none;
+    cursor: pointer;
+    transition: 0.2s;
+    background: var(--bg);
+}
+.filter-bar select:focus { border-color: var(--primary); }
+.filter-label { font-size: 0.85rem; font-weight: 800; color: var(--text-muted); }
+.result-count { margin-left: auto; font-size: 0.85rem; color: var(--text-muted); font-weight: 600; }
+
+/* PROFILE */
+.profile-layout {
+    display: grid;
+    grid-template-columns: 280px 1fr;
+    gap: 24px;
+    align-items: start;
+}
+.profile-card {
+    background: white;
+    border-radius: var(--radius);
+    box-shadow: var(--shadow);
+    padding: 30px;
+    text-align: center;
+}
+.profile-avatar {
+    width: 80px;
+    height: 80px;
+    background: var(--primary);
+    border-radius: 50%;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 2rem;
+    font-weight: 900;
+    color: white;
+    margin: 0 auto 16px;
+}
+.profile-name { font-size: 1.3rem; font-weight: 900; }
+.profile-email { color: var(--text-muted); font-size: 0.9rem; margin-top: 4px; }
+.profile-stats {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 12px;
+    margin-top: 20px;
+}
+.profile-stat {
+    background: var(--bg);
+    border-radius: 12px;
+    padding: 14px;
+    text-align: center;
+}
+.profile-stat-num { font-size: 1.4rem; font-weight: 900; color: var(--primary); font-family: 'Space Mono', monospace; }
+.profile-stat-label { font-size: 0.75rem; color: var(--text-muted); font-weight: 700; margin-top: 3px; }
+
+/* RESPONSIVE */
+@media (max-width: 1024px) {
+    .categories-grid { grid-template-columns: repeat(4, 1fr); }
+    .stats-cards { grid-template-columns: repeat(2, 1fr); }
+}
+@media (max-width: 768px) {
+    .nav-search { display: none; }
+    .cart-layout { grid-template-columns: 1fr; }
+    .hero h1 { font-size: 2rem; }
+    .categories-grid { grid-template-columns: repeat(4, 1fr); }
+    .products-grid { grid-template-columns: repeat(2, 1fr); }
+    .admin-layout { grid-template-columns: 1fr; }
+    .profile-layout { grid-template-columns: 1fr; }
+    .stats-inner { grid-template-columns: repeat(2, 1fr); }
+    .footer-inner { flex-direction: column; text-align: center; }
+}
+
+/* MODAL POPUP */
+.modal-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.7);
+    backdrop-filter: blur(8px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 10000;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+}
+.modal-overlay.show {
+    display: flex;
+    opacity: 1;
+}
+.modal-container {
+    background: white;
+    width: 90%;
+    max-width: 500px;
+    border-radius: 24px;
+    position: relative;
+    overflow: hidden;
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+    transform: scale(0.8);
+    transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.modal-overlay.show .modal-container {
+    transform: scale(1);
+}
+.modal-close {
+    position: absolute;
+    top: 15px;
+    right: 15px;
+    width: 32px;
+    height: 32px;
+    background: rgba(0, 0, 0, 0.1);
+    border: none;
+    border-radius: 50%;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.2rem;
+    color: var(--dark);
+    z-index: 10;
+    transition: 0.2s;
+}
+.modal-close:hover {
+    background: var(--danger);
+    color: white;
+}
+.modal-banner {
+    background: linear-gradient(135deg, var(--primary) 0%, var(--primary-dark) 100%);
+    padding: 40px 20px;
+    text-align: center;
+    color: white;
+}
+.modal-banner i {
+    font-size: 3.5rem;
+    margin-bottom: 15px;
+    display: block;
+}
+.modal-body {
+    padding: 30px;
+    text-align: center;
+}
+.modal-body h2 {
+    font-size: 1.8rem;
+    font-weight: 900;
+    color: var(--dark);
+    margin-bottom: 10px;
+}
+.modal-body p {
+    color: var(--text-muted);
+    font-size: 1rem;
+    margin-bottom: 25px;
+    line-height: 1.5;
+}
+.modal-btn {
+    width: 100%;
+    background: var(--primary);
+    color: white;
+    padding: 15px;
+    border-radius: 14px;
+    font-weight: 800;
+    font-size: 1.1rem;
+    border: none;
+    cursor: pointer;
+    transition: 0.2s;
+    text-decoration: none;
+    display: block;
+}
+.modal-btn:hover {
+    background: var(--primary-dark);
+    transform: translateY(-2px);
+    box-shadow: 0 10px 20px rgba(255, 107, 53, 0.3);
+}
+
+/* ===== STAR RATINGS ===== */
+.star-rating {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    color: #FFB800;
+    font-size: 0.9rem;
+}
+.star-rating.stars-sm {
+    font-size: 0.7rem;
+    margin-bottom: 6px;
+}
+.star-rating .star-count {
+    color: var(--text-muted);
+    font-size: 0.72rem;
+    font-weight: 600;
+    margin-left: 4px;
+}
+.star-rating.no-reviews {
+    color: #ddd;
+}
+.star-rating.no-reviews .star-count {
+    color: #ccc;
+    font-size: 0.68rem;
+    font-style: italic;
+}
+
+/* Review badges on order items */
+.review-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    margin-left: 6px;
+    font-size: 0.65rem;
+    vertical-align: middle;
+}
+.review-badge.rated {
+    color: #FFB800;
+}
+.review-badge.rate-btn {
+    background: linear-gradient(135deg, #FFF8E1, #FFF3C4);
+    border: 1.5px solid #FFE082;
+    color: #F57F17;
+    padding: 2px 8px;
+    border-radius: 20px;
+    cursor: pointer;
+    font-family: 'Nunito', sans-serif;
+    font-weight: 800;
+    font-size: 0.68rem;
+    transition: all 0.2s;
+    white-space: nowrap;
+}
+.review-badge.rate-btn:hover {
+    background: linear-gradient(135deg, #FFE082, #FFD54F);
+    transform: scale(1.08);
+    box-shadow: 0 3px 12px rgba(255, 193, 7, 0.3);
+}
+
+/* ===== REVIEW MODAL ===== */
+.review-modal-overlay {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    background: rgba(10, 10, 30, 0.7);
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 20000;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+}
+.review-modal-overlay.show {
+    display: flex;
+    opacity: 1;
+}
+.review-modal {
+    background: #fff;
+    width: 92%;
+    max-width: 440px;
+    border-radius: 24px;
+    overflow: hidden;
+    box-shadow: 0 30px 80px rgba(0,0,0,0.35);
+    transform: scale(0.8) translateY(30px);
+    transition: transform 0.35s cubic-bezier(0.34, 1.56, 0.64, 1);
+    position: relative;
+}
+.review-modal-overlay.show .review-modal {
+    transform: scale(1) translateY(0);
+}
+.review-modal-close {
+    position: absolute;
+    top: 14px; right: 14px;
+    width: 34px; height: 34px;
+    background: rgba(0,0,0,0.08);
+    border: none;
+    border-radius: 50%;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.3rem;
+    color: var(--text-muted);
+    z-index: 10;
+    transition: 0.2s;
+}
+.review-modal-close:hover {
+    background: var(--danger);
+    color: white;
+    transform: rotate(90deg);
+}
+.review-modal-header {
+    background: linear-gradient(135deg, #FFF8E1 0%, #FFF3C4 50%, #FFE082 100%);
+    padding: 32px 24px 24px;
+    text-align: center;
+}
+.review-modal-icon {
+    font-size: 3rem;
+    display: block;
+    margin-bottom: 10px;
+}
+.review-modal-header h3 {
+    font-size: 1.2rem;
+    font-weight: 900;
+    color: var(--dark);
+    margin: 0 0 4px;
+}
+.review-modal-header p {
+    color: #888;
+    font-size: 0.88rem;
+    font-weight: 600;
+    margin: 0;
+}
+.review-modal-body {
+    padding: 28px 28px 24px;
+}
+
+/* Star Picker */
+.star-picker {
+    display: flex;
+    justify-content: center;
+    gap: 8px;
+    margin-bottom: 8px;
+}
+.star-picker i {
+    font-size: 2.2rem;
+    color: #ddd;
+    cursor: pointer;
+    transition: all 0.15s ease;
+}
+.star-picker i:hover {
+    transform: scale(1.25);
+}
+.star-picker i.hovered,
+.star-picker i.selected {
+    color: #FFB800;
+}
+.star-picker i.selected {
+    animation: starPop 0.3s ease;
+}
+@keyframes starPop {
+    0% { transform: scale(1); }
+    50% { transform: scale(1.35); }
+    100% { transform: scale(1); }
+}
+.star-picker-label {
+    text-align: center;
+    font-size: 0.82rem;
+    font-weight: 700;
+    color: var(--text-muted);
+    margin-bottom: 18px;
+    min-height: 20px;
+}
+.review-textarea {
+    width: 100%;
+    padding: 14px 16px;
+    border: 2px solid var(--border);
+    border-radius: 14px;
+    font-family: 'Nunito', sans-serif;
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: var(--text);
+    outline: none;
+    resize: none;
+    height: 90px;
+    background: var(--bg);
+    transition: border-color 0.2s;
+    margin-bottom: 16px;
+}
+.review-textarea:focus {
+    border-color: #FFB800;
+    background: #fff;
+}
+.review-submit-btn {
+    width: 100%;
+    background: linear-gradient(135deg, #FFB800, #FFA000);
+    color: white;
+    border: none;
+    border-radius: 14px;
+    padding: 15px;
+    font-family: 'Nunito', sans-serif;
+    font-weight: 900;
+    font-size: 1rem;
+    cursor: pointer;
+    transition: all 0.25s;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+}
+.review-submit-btn:hover:not(:disabled) {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 25px rgba(255, 184, 0, 0.4);
+}
+.review-submit-btn:disabled {
+    background: #e0e0e0;
+    color: #aaa;
+    cursor: not-allowed;
+}
+
+
+
+=========================================================================
+FILE: includes\config.php
+=========================================================================
+<?php
+// includes/config.php
+define('DB_HOST', 'localhost');
+define('DB_USER', 'root');
+define('DB_PASS', '');
+define('DB_NAME', 'hostel_cart');
+define('SITE_NAME', 'HostelCart');
+define('CURRENCY', '₹');
+
+$conn = new mysqli(DB_HOST, DB_USER, DB_PASS, DB_NAME);
+if ($conn->connect_error) {
+    die(json_encode(['error' => 'Database connection failed: ' . $conn->connect_error]));
+}
+$conn->set_charset('utf8mb4');
+
+session_start();
+
+function isLoggedIn() {
+    return isset($_SESSION['user_id']);
+}
+function isAdmin() {
+    return isset($_SESSION['role']) && $_SESSION['role'] === 'admin';
+}
+function redirect($url) {
+    header("Location: $url");
+    exit;
+}
+function sanitize($conn, $val) {
+    return $conn->real_escape_string(trim($val));
+}
+function formatPrice($price) {
+    return CURRENCY . number_format($price, 2);
+}
+function getCartCount($conn, $user_id) {
+    $r = $conn->query("SELECT SUM(quantity) as cnt FROM cart WHERE user_id=$user_id");
+    $row = $r->fetch_assoc();
+    return $row['cnt'] ?? 0;
+}
+function getWalletBalance($conn, $user_id) {
+    $r = $conn->query("SELECT balance FROM wallet WHERE user_id=$user_id");
+    if ($r && $r->num_rows) return $r->fetch_assoc()['balance'];
+    return 0;
+}
+function getProductRatings($conn, $productIds = []) {
+    $ratings = [];
+    if (empty($productIds)) {
+        $res = $conn->query("SELECT product_id, AVG(rating) as avg_rating, COUNT(*) as review_count FROM reviews GROUP BY product_id");
+    } else {
+        $ids = implode(',', array_map('intval', $productIds));
+        $res = $conn->query("SELECT product_id, AVG(rating) as avg_rating, COUNT(*) as review_count FROM reviews WHERE product_id IN ($ids) GROUP BY product_id");
+    }
+    if ($res) {
+        while ($row = $res->fetch_assoc()) {
+            $ratings[$row['product_id']] = [
+                'avg' => round($row['avg_rating'], 1),
+                'count' => (int)$row['review_count']
+            ];
+        }
+    }
+    return $ratings;
+}
+
+function renderStars($avg, $count = 0, $small = false) {
+    $sizeClass = $small ? 'stars-sm' : '';
+    $html = '<div class="star-rating ' . $sizeClass . '">';
+    for ($i = 1; $i <= 5; $i++) {
+        if ($i <= floor($avg)) {
+            $html .= '<i class="fas fa-star"></i>';
+        } elseif ($i - 0.5 <= $avg) {
+            $html .= '<i class="fas fa-star-half-alt"></i>';
+        } else {
+            $html .= '<i class="far fa-star"></i>';
+        }
+    }
+    if ($count > 0) {
+        $html .= '<span class="star-count">(' . $count . ')</span>';
+    }
+    $html .= '</div>';
+    return $html;
+}
+?>
+
+
+
+=========================================================================
+FILE: includes\footer.php
+=========================================================================
+<?php // includes/footer.php ?>
+
+<footer class="footer">
+    <div class="footer-inner">
+        <div class="footer-brand">
+            <span>🛒 HostelCart</span>
+            <p>Your one-stop hostel shopping companion</p>
+        </div>
+        <div class="footer-links">
+            <a href="/hostel_cart/shop.php">Shop</a>
+            <a href="/hostel_cart/orders.php">Orders</a>
+            <a href="/hostel_cart/cart.php">Cart</a>
+        </div>
+        <div class="footer-social" style="margin-top: 15px;">
+            <a href="#" id="social-facebook" style="color:white; margin:0 10px; font-size:1.2rem; text-decoration:none;"><i class="fab fa-facebook-f"></i></a>
+            <a href="#" id="social-twitter" style="color:white; margin:0 10px; font-size:1.2rem; text-decoration:none;"><i class="fab fa-twitter"></i></a>
+            <a href="#" id="social-instagram" style="color:white; margin:0 10px; font-size:1.2rem; text-decoration:none;"><i class="fab fa-instagram"></i></a>
+            <a href="#" id="social-linkedin" style="color:white; margin:0 10px; font-size:1.2rem; text-decoration:none;"><i class="fab fa-linkedin-in"></i></a>
+        </div>
+        <div class="footer-copy" style="margin-top: 20px;">
+            <p>&copy; <?= date('Y') ?> HostelCart. Made by subhransu</p>
+        </div>
+    </div>
+</footer>
+
+<div id="toast" class="toast"></div>
+
+<!-- Floating Back Button -->
+<button onclick="history.back()" style="position:fixed; bottom:20px; right:20px; background:var(--primary); color:white; border:none; padding:12px 16px; border-radius:50px; cursor:pointer; box-shadow:var(--shadow); display:flex; align-items:center; gap:8px; font-weight:bold; z-index:999;">
+    <i class="fas fa-arrow-left"></i> Back
+</button>
+
+
+<!-- Home Page Offer Modal -->
+<style>
+.modal-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    height: 100%;
+    background: rgba(0, 0, 0, 0.7);
+    backdrop-filter: blur(8px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 10000;
+    opacity: 0;
+    transition: opacity 0.3s ease;
+}
+.modal-overlay.show {
+    display: flex;
+    opacity: 1;
+}
+.modal-container {
+    background: white;
+    width: 90%;
+    max-width: 500px;
+    border-radius: 24px;
+    position: relative;
+    overflow: hidden;
+    box-shadow: 0 25px 50px -12px rgba(0, 0, 0, 0.5);
+    transform: scale(0.8);
+    transition: transform 0.3s cubic-bezier(0.34, 1.56, 0.64, 1);
+}
+.modal-overlay.show .modal-container {
+    transform: scale(1);
+}
+.modal-close {
+    position: absolute;
+    top: 15px;
+    right: 15px;
+    width: 32px;
+    height: 32px;
+    background: rgba(0, 0, 0, 0.1);
+    border: none;
+    border-radius: 50%;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.2rem;
+    color: #1A1A2E;
+    z-index: 10;
+    transition: 0.2s;
+}
+.modal-close:hover {
+    background: #f44336;
+    color: white;
+}
+.modal-banner {
+    background: linear-gradient(135deg, #FF6B35 0%, #e55a25 100%);
+    padding: 40px 20px;
+    text-align: center;
+    color: white;
+}
+.modal-banner i {
+    font-size: 3.5rem;
+    margin-bottom: 15px;
+    display: block;
+}
+.modal-body {
+    padding: 30px;
+    text-align: center;
+}
+.modal-body h2 {
+    font-size: 1.8rem;
+    font-weight: 900;
+    color: #1A1A2E;
+    margin-bottom: 10px;
+}
+.modal-body p {
+    color: #888;
+    font-size: 1rem;
+    margin-bottom: 25px;
+    line-height: 1.5;
+}
+.modal-btn {
+    width: 100%;
+    background: #FF6B35;
+    color: white;
+    padding: 15px;
+    border-radius: 14px;
+    font-weight: 800;
+    font-size: 1.1rem;
+    border: none;
+    cursor: pointer;
+    transition: 0.2s;
+    text-decoration: none;
+    display: block;
+}
+.modal-btn:hover {
+    background: #e55a25;
+    transform: translateY(-2px);
+    box-shadow: 0 10px 20px rgba(255, 107, 53, 0.3);
+}
+</style>
+<div class="modal-overlay" id="offerModal">
+    <div class="modal-container">
+        <button class="modal-close" id="closeModal">&times;</button>
+        <div class="modal-banner">
+            <i class="fas fa-gift"></i>
+            <h3>NEW STUDENT OFFER!</h3>
+        </div>
+        <div class="modal-body">
+            <h2>Get ₹50 FREE Bonus!</h2>
+            <p>Add ₹500 or more to your HostelCart wallet today and get an instant ₹50 bonus. Limited time offer for new students!</p>
+            <button class="modal-btn" onclick="location.href='/hostel_cart/profile.php'">Add Money Now</button>
+        </div>
+    </div>
+</div>
+
+<script src="/hostel_cart/js/main.js"></script>
+</body>
+</html>
+
+
+
+=========================================================================
+FILE: includes\header.php
+=========================================================================
+<?php
+// includes/header.php
+$cartCount = isLoggedIn() ? getCartCount($conn, $_SESSION['user_id']) : 0;
+$walletBal = isLoggedIn() ? getWalletBalance($conn, $_SESSION['user_id']) : 0;
+$currentPage = basename($_SERVER['PHP_SELF']);
+?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title><?= isset($pageTitle) ? $pageTitle . ' | ' : '' ?>HostelCart 🛒</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="/hostel_cart/css/style.css">
+</head>
+<body>
+
+<nav class="navbar">
+    <div class="nav-inner">
+        <a href="/hostel_cart/index.php" class="brand">
+            <span class="brand-icon">🛒</span>
+            <span class="brand-text">Hostel<span>Cart</span></span>
+        </a>
+
+        <div class="nav-search">
+            <form action="/hostel_cart/shop.php" method="GET">
+                <div class="search-box">
+                    <i class="fas fa-search"></i>
+                    <input type="text" name="q" placeholder="Search food, snacks, medicine..." 
+                           value="<?= isset($_GET['q']) ? htmlspecialchars($_GET['q']) : '' ?>">
+                    <button type="submit">Search</button>
+                </div>
+            </form>
+        </div>
+
+        <div class="nav-actions">
+            <?php if(isLoggedIn()): ?>
+            <div class="wallet-badge">
+                <i class="fas fa-wallet"></i>
+                <span><?= formatPrice($walletBal) ?></span>
+            </div>
+            <a href="/hostel_cart/cart.php" class="cart-btn">
+                <i class="fas fa-shopping-cart"></i>
+                <?php if($cartCount > 0): ?>
+                <span class="cart-badge"><?= $cartCount ?></span>
+                <?php endif; ?>
+            </a>
+            <div class="user-dropdown">
+                <button class="user-btn">
+                    <div class="avatar"><?= strtoupper(substr($_SESSION['name'], 0, 1)) ?></div>
+                    <span><?= htmlspecialchars(explode(' ', $_SESSION['name'])[0]) ?></span>
+                    <i class="fas fa-chevron-down"></i>
+                </button>
+                <div class="dropdown-menu">
+                    <a href="/hostel_cart/orders.php"><i class="fas fa-box"></i> My Orders</a>
+                    <a href="/hostel_cart/profile.php"><i class="fas fa-user"></i> Profile</a>
+                    <?php if(isAdmin()): ?>
+                    <a href="/hostel_cart/admin/dashboard.php"><i class="fas fa-cog"></i> Admin Panel</a>
+                    <?php endif; ?>
+                    <hr>
+                    <a href="/hostel_cart/logout.php"><i class="fas fa-sign-out-alt"></i> Logout</a>
+                </div>
+            </div>
+            <?php else: ?>
+            <a href="/hostel_cart/login.php" class="btn-login">Login</a>
+            <a href="/hostel_cart/register.php" class="btn-register">Register</a>
+            <?php endif; ?>
+        </div>
+    </div>
+</nav>
+
+
+
+=========================================================================
+FILE: js\main.js
+=========================================================================
+// main.js
+
+// User dropdown toggle (click + hover with delay)
+document.addEventListener('DOMContentLoaded', function() {
+    const userBtn = document.querySelector('.user-btn');
+    const userDropdown = document.querySelector('.user-dropdown');
+    if (userBtn && userDropdown) {
+        let closeTimeout = null;
+
+        // Click to toggle
+        userBtn.addEventListener('click', function(e) {
+            e.stopPropagation();
+            clearTimeout(closeTimeout);
+            userDropdown.classList.toggle('open');
+        });
+
+        // Keep open on hover (with delay to bridge gaps)
+        userDropdown.addEventListener('mouseenter', function() {
+            clearTimeout(closeTimeout);
+            userDropdown.classList.add('open');
+        });
+
+        userDropdown.addEventListener('mouseleave', function() {
+            closeTimeout = setTimeout(function() {
+                userDropdown.classList.remove('open');
+            }, 300);
+        });
+
+        // Close dropdown when clicking outside
+        document.addEventListener('click', function(e) {
+            if (!userDropdown.contains(e.target)) {
+                clearTimeout(closeTimeout);
+                userDropdown.classList.remove('open');
+            }
+        });
+    }
+});
+
+// Toast notification
+function showToast(message, type = 'default') {
+    const toast = document.getElementById('toast');
+    toast.textContent = '';
+    const icon = document.createElement('span');
+    icon.textContent = type === 'success' ? '✅' : type === 'error' ? '❌' : 'ℹ️';
+    const text = document.createElement('span');
+    text.textContent = message;
+    toast.appendChild(icon);
+    toast.appendChild(text);
+    toast.className = 'toast ' + type + ' show';
+    setTimeout(() => { toast.className = 'toast'; }, 3000);
+}
+
+// Add to cart
+function addToCart(productId, btn) {
+    btn.disabled = true;
+    fetch('/hostel_cart/ajax/cart.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'action=add&product_id=' + productId
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            showToast(data.message, 'success');
+            // Update cart count badge
+            const badge = document.querySelector('.cart-badge');
+            if (badge) {
+                badge.textContent = data.cart_count;
+            } else {
+                const cartBtn = document.querySelector('.cart-btn');
+                if (cartBtn) {
+                    const b = document.createElement('span');
+                    b.className = 'cart-badge';
+                    b.textContent = data.cart_count;
+                    cartBtn.appendChild(b);
+                }
+            }
+            // Replace add btn with qty controls
+            if (data.qty >= 1) {
+                const container = btn.parentElement;
+                container.innerHTML = buildQtyControls(productId, data.qty);
+            }
+        } else {
+            showToast(data.message || 'Error adding to cart', 'error');
+        }
+    })
+    .catch(() => showToast('Network error', 'error'))
+    .finally(() => { btn.disabled = false; });
+}
+
+function buildQtyControls(productId, qty) {
+    return `<div class="qty-controls" id="qty-${productId}">
+        <button class="qty-btn" onclick="updateQty(${productId}, -1)">−</button>
+        <span class="qty-num" id="qnum-${productId}">${qty}</span>
+        <button class="qty-btn" onclick="updateQty(${productId}, 1)">+</button>
+    </div>`;
+}
+
+function updateQty(productId, delta) {
+    fetch('/hostel_cart/ajax/cart.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `action=update&product_id=${productId}&delta=${delta}`
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            const badge = document.querySelector('.cart-badge');
+            if (badge) badge.textContent = data.cart_count;
+            const qnum = document.getElementById('qnum-' + productId);
+            if (data.qty <= 0) {
+                const container = document.getElementById('qty-' + productId);
+                if (container) {
+                    container.outerHTML = `<button class="add-btn" onclick="addToCart(${productId}, this)"><i class="fas fa-plus"></i> Add</button>`;
+                }
+            } else if (qnum) {
+                qnum.textContent = data.qty;
+            }
+            // Update cart page totals if on cart page
+            if (typeof updateCartUI === 'function') updateCartUI(data);
+        } else {
+            showToast(data.message, 'error');
+        }
+    });
+}
+
+// Remove from cart
+function removeFromCart(productId) {
+    if (!confirm('Remove this item?')) return;
+    fetch('/hostel_cart/ajax/cart.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `action=remove&product_id=${productId}`
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            showToast('Item removed', 'default');
+            location.reload();
+        }
+    });
+}
+
+// Payment option toggle
+document.querySelectorAll('.pay-opt').forEach(opt => {
+    opt.addEventListener('click', () => {
+        document.querySelectorAll('.pay-opt').forEach(o => o.classList.remove('active'));
+        opt.classList.add('active');
+        opt.querySelector('input').checked = true;
+    });
+});
+
+// Home Page Offer Modal
+document.addEventListener('DOMContentLoaded', function() {
+    const modal = document.getElementById('offerModal');
+    const closeBtn = document.getElementById('closeModal');
+    // Basic home page detection
+    const isHomePage = window.location.pathname.endsWith('/hostel_cart/') || 
+                       window.location.pathname.endsWith('/index.php') || 
+                       window.location.pathname === '/hostel_cart/';
+
+    if (modal && closeBtn && isHomePage) {
+        // Show after 1.5s delay if not shown this session
+        if (!sessionStorage.getItem('offerShown')) {
+            setTimeout(() => {
+                modal.classList.add('show');
+            }, 1500);
+        }
+
+        closeBtn.addEventListener('click', () => {
+            modal.classList.remove('show');
+            sessionStorage.setItem('offerShown', 'true');
+        });
+
+        // Close on clicking outside
+        modal.addEventListener('click', (e) => {
+            if (e.target === modal) {
+                modal.classList.remove('show');
+                sessionStorage.setItem('offerShown', 'true');
+            }
+        });
+    }
+});
+
+// ========== REVIEW / RATING SYSTEM ==========
+
+const starLabels = ['', 'Terrible', 'Poor', 'Average', 'Good', 'Excellent!'];
+
+function openReviewModal(productId, orderId, productName, icon) {
+    document.getElementById('reviewProductId').value = productId;
+    document.getElementById('reviewOrderId').value = orderId;
+    document.getElementById('reviewProductName').textContent = productName;
+    document.getElementById('reviewProductIcon').textContent = icon;
+    document.getElementById('reviewRating').value = 0;
+    document.getElementById('reviewText').value = '';
+    document.getElementById('starLabel').textContent = 'Tap a star to rate';
+    document.getElementById('reviewSubmitBtn').disabled = true;
+
+    // Reset stars
+    document.querySelectorAll('#starPicker i').forEach(s => {
+        s.className = 'far fa-star';
+        s.classList.remove('selected', 'hovered');
+    });
+
+    const modal = document.getElementById('reviewModal');
+    modal.classList.add('show');
+}
+
+function closeReviewModal() {
+    const modal = document.getElementById('reviewModal');
+    modal.style.opacity = '0';
+    setTimeout(() => {
+        modal.classList.remove('show');
+        modal.style.opacity = '';
+    }, 300);
+}
+
+// Star picker interactions
+document.addEventListener('DOMContentLoaded', function() {
+    const picker = document.getElementById('starPicker');
+    if (!picker) return;
+
+    const stars = picker.querySelectorAll('i');
+
+    stars.forEach(star => {
+        star.addEventListener('mouseenter', function() {
+            const rating = parseInt(this.dataset.rating);
+            stars.forEach(s => {
+                const r = parseInt(s.dataset.rating);
+                s.classList.toggle('hovered', r <= rating);
+            });
+            document.getElementById('starLabel').textContent = starLabels[rating];
+        });
+
+        star.addEventListener('click', function() {
+            const rating = parseInt(this.dataset.rating);
+            document.getElementById('reviewRating').value = rating;
+            document.getElementById('reviewSubmitBtn').disabled = false;
+            stars.forEach(s => {
+                const r = parseInt(s.dataset.rating);
+                if (r <= rating) {
+                    s.className = 'fas fa-star selected';
+                } else {
+                    s.className = 'far fa-star';
+                }
+            });
+            document.getElementById('starLabel').textContent = starLabels[rating] + ' - ' + rating + '/5';
+        });
+    });
+
+    picker.addEventListener('mouseleave', function() {
+        const selected = parseInt(document.getElementById('reviewRating').value);
+        stars.forEach(s => {
+            const r = parseInt(s.dataset.rating);
+            s.classList.remove('hovered');
+            if (selected > 0) {
+                s.className = r <= selected ? 'fas fa-star selected' : 'far fa-star';
+            }
+        });
+        document.getElementById('starLabel').textContent = selected > 0
+            ? starLabels[selected] + ' - ' + selected + '/5'
+            : 'Tap a star to rate';
+    });
+
+    // Close modal on overlay click
+    const reviewModal = document.getElementById('reviewModal');
+    if (reviewModal) {
+        reviewModal.addEventListener('click', function(e) {
+            if (e.target === this) closeReviewModal();
+        });
+    }
+});
+
+function submitReview() {
+    const productId = document.getElementById('reviewProductId').value;
+    const orderId = document.getElementById('reviewOrderId').value;
+    const rating = document.getElementById('reviewRating').value;
+    const reviewText = document.getElementById('reviewText').value;
+    const btn = document.getElementById('reviewSubmitBtn');
+
+    if (rating < 1) {
+        showToast('Please select a rating', 'error');
+        return;
+    }
+
+    btn.disabled = true;
+    btn.innerHTML = '<i class="fas fa-spinner fa-spin"></i> Submitting...';
+
+    fetch('/hostel_cart/ajax/review.php', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: `action=submit&product_id=${productId}&order_id=${orderId}&rating=${rating}&review_text=${encodeURIComponent(reviewText)}`
+    })
+    .then(r => r.json())
+    .then(data => {
+        if (data.success) {
+            showToast(data.message, 'success');
+            closeReviewModal();
+
+            // Replace the "Rate" button with filled stars
+            const rateButtons = document.querySelectorAll('.rate-btn');
+            rateButtons.forEach(rBtn => {
+                const onclickStr = rBtn.getAttribute('onclick') || '';
+                if (onclickStr.includes(productId + ',') && onclickStr.includes(orderId + ',')) {
+                    let starsHtml = '<span class="review-badge rated" title="Rated ' + rating + '/5">';
+                    for (let i = 1; i <= 5; i++) {
+                        starsHtml += i <= rating ? '<i class="fas fa-star"></i>' : '<i class="far fa-star"></i>';
+                    }
+                    starsHtml += '</span>';
+                    rBtn.outerHTML = starsHtml;
+                }
+            });
+        } else {
+            showToast(data.message || 'Failed to submit review', 'error');
+            btn.disabled = false;
+            btn.innerHTML = '<i class="fas fa-paper-plane"></i> Submit Review';
+        }
+    })
+    .catch(() => {
+        showToast('Network error. Please try again.', 'error');
+        btn.disabled = false;
+        btn.innerHTML = '<i class="fas fa-paper-plane"></i> Submit Review';
+    });
+}
+
+
+
+=========================================================================
+FILE: auto_login.php
+=========================================================================
+<?php
+require_once 'includes/config.php';
+$_SESSION['user_id'] = 1; // Assuming user 1 exists
+$_SESSION['user_name'] = 'Test User';
+redirect('orders.php');
+
+
+
+=========================================================================
+FILE: cart.php
+=========================================================================
+<?php
+require_once 'includes/config.php';
+$pageTitle = 'My Cart';
+if (!isLoggedIn()) redirect('login.php');
+
+$user_id = $_SESSION['user_id'];
+$cartItems = $conn->query("SELECT c.*, p.name, p.price, p.stock, p.unit, p.description, p.image, cat.icon as cat_icon FROM cart c JOIN products p ON c.product_id=p.id JOIN categories cat ON p.category_id=cat.id WHERE c.user_id=$user_id ORDER BY c.added_at DESC");
+
+$subtotal = 0;
+$items = [];
+while($item = $cartItems->fetch_assoc()) {
+    $item['line_total'] = $item['price'] * $item['quantity'];
+    $subtotal += $item['line_total'];
+    $items[] = $item;
+}
+$delivery = count($items) > 0 ? 10 : 0;
+$total = $subtotal + $delivery;
+$walletBal = getWalletBalance($conn, $user_id);
+?>
+<?php include 'includes/header.php'; ?>
+
+<div class="page-header">
+    <div class="container">
+        <div class="breadcrumb">
+            <a href="index.php">Home</a> <i class="fas fa-chevron-right" style="font-size:0.7rem"></i> <span>Cart</span>
+        </div>
+        <h1>🛒 My Cart</h1>
+        <p><?= count($items) ?> item(s) in your cart</p>
+    </div>
+</div>
+
+<div class="container">
+    <?php if(isset($_GET['success'])): ?>
+    <div class="alert alert-success"><i class="fas fa-check-circle"></i> Order placed successfully! Check your orders.</div>
+    <?php endif; ?>
+    <?php if(isset($_GET['error'])): ?>
+    <div class="alert alert-danger"><i class="fas fa-exclamation-circle"></i> <?= htmlspecialchars($_GET['error']) ?></div>
+    <?php endif; ?>
+
+    <?php if(empty($items)): ?>
+    <div class="cart-items">
+        <div class="cart-empty">
+            <div class="emoji">🛒</div>
+            <p>Your cart is empty!</p>
+            <a href="shop.php" class="btn-primary" style="display:inline-flex; margin-top:20px;"><i class="fas fa-store"></i> Start Shopping</a>
+        </div>
+    </div>
+    <?php else: ?>
+    <div class="cart-layout">
+        <!-- Cart Items -->
+        <div class="cart-items">
+            <div class="cart-header">
+                <h2>Cart Items</h2>
+                <form method="POST" action="ajax/clear_cart.php" onsubmit="return confirm('Clear entire cart?')">
+                    <button type="submit" class="btn-sm btn-danger"><i class="fas fa-trash"></i> Clear Cart</button>
+                </form>
+            </div>
+            <?php foreach($items as $item): ?>
+            <div class="cart-item" id="cart-row-<?= $item['product_id'] ?>">
+                <div class="cart-item-icon"><?= $item['cat_icon'] ?></div>
+                <div class="cart-item-info">
+                    <div class="cart-item-name"><?= htmlspecialchars($item['name']) ?></div>
+                    <div class="cart-item-price"><?= formatPrice($item['price']) ?> / <?= $item['unit'] ?></div>
+                    <?php if($item['stock'] <= 5): ?>
+                    <div style="font-size:0.75rem; color:var(--warning); font-weight:700; margin-top:3px;">⚠️ Only <?= $item['stock'] ?> in stock</div>
+                    <?php endif; ?>
+                </div>
+                <div class="qty-controls" id="qty-<?= $item['product_id'] ?>">
+                    <button class="qty-btn" onclick="updateQty(<?= $item['product_id'] ?>, -1)">−</button>
+                    <span class="qty-num" id="qnum-<?= $item['product_id'] ?>"><?= $item['quantity'] ?></span>
+                    <button class="qty-btn" onclick="updateQty(<?= $item['product_id'] ?>, 1)">+</button>
+                </div>
+                <div class="cart-item-subtotal"><?= formatPrice($item['line_total']) ?></div>
+                <button class="cart-item-remove" onclick="removeFromCart(<?= $item['product_id'] ?>)">
+                    <i class="fas fa-times"></i>
+                </button>
+            </div>
+            <?php endforeach; ?>
+            <div style="padding:16px 24px; text-align:right; border-top:1px solid var(--border);">
+                <a href="shop.php" style="color:var(--primary); font-weight:700; text-decoration:none; font-size:0.9rem;"><i class="fas fa-plus"></i> Add more items</a>
+            </div>
+        </div>
+
+        <!-- Order Summary -->
+        <div class="order-summary">
+            <h3>Order Summary</h3>
+            <div class="summary-row">
+                <span>Subtotal</span>
+                <span id="subtotal"><?= formatPrice($subtotal) ?></span>
+            </div>
+            <div class="summary-row">
+                <span>Delivery Charge</span>
+                <span><?= formatPrice($delivery) ?></span>
+            </div>
+            <div class="summary-row">
+                <span>Discount</span>
+                <span style="color:var(--success);">- ₹0.00</span>
+            </div>
+            <div class="summary-row total">
+                <span>Total</span>
+                <span id="total"><?= formatPrice($total) ?></span>
+            </div>
+
+            <form action="checkout.php" method="POST">
+                <div style="margin: 16px 0;">
+                    <label class="form-group" style="font-size:0.8rem; font-weight:800; color:var(--text-muted); display:block; margin-bottom:8px; text-transform:uppercase; letter-spacing:0.5px;">Delivery Room</label>
+                    <input type="text" name="room" value="<?= htmlspecialchars($_SESSION['room'] ?? '') ?>" placeholder="e.g. A-101" style="width:100%; padding:11px 14px; border:2px solid var(--border); border-radius:12px; font-family:'Nunito',sans-serif; font-size:0.95rem; font-weight:600; outline:none;" required>
+                </div>
+                <div style="margin-bottom: 16px;">
+                    <label style="font-size:0.8rem; font-weight:800; color:var(--text-muted); display:block; margin-bottom:8px; text-transform:uppercase; letter-spacing:0.5px;">Special Notes</label>
+                    <textarea name="notes" placeholder="Any special instructions..." style="width:100%; padding:11px 14px; border:2px solid var(--border); border-radius:12px; font-family:'Nunito',sans-serif; font-size:0.9rem; outline:none; resize:none; height:72px;"></textarea>
+                </div>
+
+                <div class="payment-methods">
+                    <label>Payment Method</label>
+                    <div class="pay-options">
+                        <label class="pay-opt active">
+                            <input type="radio" name="payment" value="cash" checked>
+                            💵 Cash
+                        </label>
+                        <label class="pay-opt">
+                            <input type="radio" name="payment" value="upi">
+                            📱 UPI
+                        </label>
+                        <label class="pay-opt <?= $walletBal >= $total ? '' : '' ?>" title="Balance: <?= formatPrice($walletBal) ?>">
+                            <input type="radio" name="payment" value="wallet">
+                            💳 Wallet (<?= formatPrice($walletBal) ?>)
+                        </label>
+                    </div>
+                </div>
+
+                <button type="submit" class="checkout-btn">
+                    <i class="fas fa-lock"></i> Place Order · <?= formatPrice($total) ?>
+                </button>
+            </form>
+        </div>
+    </div>
+    <?php endif; ?>
+    <div style="height:40px;"></div>
+</div>
+
+<?php include 'includes/footer.php'; ?>
+
+
+
+=========================================================================
+FILE: check_biriyani.php
+=========================================================================
+<?php
+require_once 'includes/config.php';
+$conn->query("UPDATE products SET image = 'chicken_biriyani_platter.png' WHERE id = 43");
+echo "Updated ID 43. Affected: " . $conn->affected_rows . "\n";
+
+// Verify
+$res = $conn->query("SELECT id, name, price, image FROM products WHERE name LIKE '%iriyani%'");
+while ($row = $res->fetch_assoc()) {
+    echo "ID={$row['id']} Price={$row['price']} Image=[{$row['image']}]\n";
+}
+
+
+
+=========================================================================
+FILE: checkout.php
+=========================================================================
+<?php
+require_once 'includes/config.php';
+if (!isLoggedIn()) redirect('login.php');
+if ($_SERVER['REQUEST_METHOD'] !== 'POST') redirect('cart.php');
+
+$user_id = $_SESSION['user_id'];
+$room = sanitize($conn, $_POST['room'] ?? '');
+$notes = sanitize($conn, $_POST['notes'] ?? '');
+$payment = in_array($_POST['payment'] ?? '', ['cash','upi','wallet']) ? $_POST['payment'] : 'cash';
+
+// Get cart
+$cartItems = $conn->query("SELECT c.*, p.price, p.stock, p.name FROM cart c JOIN products p ON c.product_id=p.id WHERE c.user_id=$user_id");
+$items = [];
+$subtotal = 0;
+while($item = $cartItems->fetch_assoc()) {
+    $items[] = $item;
+    $subtotal += $item['price'] * $item['quantity'];
+}
+
+if (empty($items)) { redirect('cart.php?error=Cart+is+empty'); }
+
+$total = $subtotal + 10; // delivery
+
+// Wallet check
+if ($payment === 'wallet') {
+    $walletBal = getWalletBalance($conn, $user_id);
+    if ($walletBal < $total) {
+        redirect('cart.php?error=Insufficient+wallet+balance');
+    }
+}
+
+// Stock check
+foreach ($items as $item) {
+    if ($item['quantity'] > $item['stock']) {
+        redirect('cart.php?error=' . urlencode($item['name'] . ' has insufficient stock'));
+    }
+}
+
+// Create order
+$conn->begin_transaction();
+try {
+    $conn->query("INSERT INTO orders (user_id, total_amount, delivery_room, payment_method, notes) VALUES ($user_id, $total, '$room', '$payment', '$notes')");
+    $order_id = $conn->insert_id;
+
+    foreach ($items as $item) {
+        $price = $item['price'];
+        $qty = $item['quantity'];
+        $pid = $item['product_id'];
+        $conn->query("INSERT INTO order_items (order_id, product_id, quantity, price) VALUES ($order_id, $pid, $qty, $price)");
+        // Deduct stock
+        $conn->query("UPDATE products SET stock = stock - $qty WHERE id=$pid");
+    }
+
+    // Deduct wallet if selected
+    if ($payment === 'wallet') {
+        $conn->query("UPDATE wallet SET balance = balance - $total WHERE user_id=$user_id");
+    }
+
+    // Update room in profile
+    $conn->query("UPDATE users SET room_number='$room' WHERE id=$user_id");
+    $_SESSION['room'] = $room;
+
+    // Clear cart
+    $conn->query("DELETE FROM cart WHERE user_id=$user_id");
+
+    $conn->commit();
+    redirect('orders.php?new=' . $order_id);
+} catch (Exception $e) {
+    $conn->rollback();
+    redirect('cart.php?error=' . urlencode('Order failed: ' . $e->getMessage()));
+}
+?>
+
+
+
+=========================================================================
+FILE: database.sql
+=========================================================================
+-- HostelCart Database Schema
+CREATE DATABASE IF NOT EXISTS hostel_cart;
+USE hostel_cart;
+
+-- Users / Students
+CREATE TABLE IF NOT EXISTS users (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    email VARCHAR(100) UNIQUE NOT NULL,
+    password VARCHAR(255) NOT NULL,
+    room_number VARCHAR(20),
+    phone VARCHAR(15),
+    avatar VARCHAR(255) DEFAULT NULL,
+    role ENUM('student','admin') DEFAULT 'student',
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Categories
+CREATE TABLE IF NOT EXISTS categories (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    name VARCHAR(100) NOT NULL,
+    icon VARCHAR(100) NOT NULL,
+    color VARCHAR(20) NOT NULL,
+    description VARCHAR(255),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+
+-- Products
+CREATE TABLE IF NOT EXISTS products (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    category_id INT NOT NULL,
+    name VARCHAR(150) NOT NULL,
+    description TEXT,
+    price DECIMAL(10,2) NOT NULL,
+    stock INT DEFAULT 0,
+    image VARCHAR(255) DEFAULT NULL,
+    unit VARCHAR(30) DEFAULT 'piece',
+    is_available TINYINT(1) DEFAULT 1,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (category_id) REFERENCES categories(id) ON DELETE CASCADE
+);
+
+-- Cart
+CREATE TABLE IF NOT EXISTS cart (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    product_id INT NOT NULL,
+    quantity INT DEFAULT 1,
+    added_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+    UNIQUE KEY unique_cart_item (user_id, product_id)
+);
+
+-- Orders
+CREATE TABLE IF NOT EXISTS orders (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    total_amount DECIMAL(10,2) NOT NULL,
+    delivery_room VARCHAR(20),
+    status ENUM('pending','confirmed','preparing','delivered','cancelled') DEFAULT 'pending',
+    payment_method ENUM('cash','upi','wallet') DEFAULT 'cash',
+    notes TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- Order Items
+CREATE TABLE IF NOT EXISTS order_items (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    order_id INT NOT NULL,
+    product_id INT NOT NULL,
+    quantity INT NOT NULL,
+    price DECIMAL(10,2) NOT NULL,
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE
+);
+
+-- Wallet / Balance
+CREATE TABLE IF NOT EXISTS wallet (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL UNIQUE,
+    balance DECIMAL(10,2) DEFAULT 0.00,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+);
+
+-- Reviews / Ratings
+CREATE TABLE IF NOT EXISTS reviews (
+    id INT AUTO_INCREMENT PRIMARY KEY,
+    user_id INT NOT NULL,
+    product_id INT NOT NULL,
+    order_id INT NOT NULL,
+    rating TINYINT NOT NULL,
+    review_text TEXT,
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+    FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+    FOREIGN KEY (product_id) REFERENCES products(id) ON DELETE CASCADE,
+    FOREIGN KEY (order_id) REFERENCES orders(id) ON DELETE CASCADE,
+    UNIQUE KEY unique_review (user_id, product_id, order_id)
+);
+
+-- ===================== SEED DATA =====================
+
+-- Admin user (password: admin123)
+INSERT INTO users (name, email, password, room_number, role) VALUES
+('Admin', 'admin@hostel.com', '$2y$10$p3MuXiwr9cpunja4bjjtLerZU7MqopCNr4787kuXo3iJ3uPLu4EiG', 'ADMIN', 'admin');
+
+-- Student user (password: student123)
+INSERT INTO users (name, email, password, room_number, phone) VALUES
+('Rahul Sharma', 'rahul@student.com', '$2y$10$uPNiaH/AN3WqahQCwBYz8OXizcVhTyQmLW3ufDoFWsvBc28BMlTXm', 'A-101', '9876543210'),
+('Priya Singh', 'priya@student.com', '$2y$10$uPNiaH/AN3WqahQCwBYz8OXizcVhTyQmLW3ufDoFWsvBc28BMlTXm', 'B-205', '9876543211');
+
+-- Categories
+INSERT INTO categories (name, icon, color, description) VALUES
+('Food & Meals', '🍱', '#FF6B6B', 'Hot meals, tiffin, daily food'),
+('Snacks', '🍿', '#FFB347', 'Chips, biscuits, namkeen'),
+('Beverages', '☕', '#4ECDC4', 'Tea, coffee, juices, soft drinks'),
+('Medicine', '💊', '#45B7D1', 'Basic medicines, first aid'),
+('Grocery', '🛒', '#96CEB4', 'Rice, dal, spices, essentials'),
+('Stationery', '📚', '#DDA0DD', 'Pens, notebooks, printing'),
+('Hygiene', '🧴', '#98D8C8', 'Soap, shampoo, toiletries'),
+('Electronics', '🔌', '#F7DC6F', 'Chargers, cables, adapters');
+
+-- Products
+INSERT INTO products (category_id, name, description, price, stock, unit) VALUES
+-- Food
+(1, 'Veg Thali', 'Full meal with rice, dal, roti, sabzi, salad', 70.00, 50, 'plate'),
+(1, 'Egg Fried Rice', 'Tasty egg fried rice with veggies', 60.00, 30, 'plate'),
+(1, 'Maggi Noodles', 'Classic Maggi with masala', 25.00, 100, 'plate'),
+(1, 'Bread Omelette', '2 egg omelette with 4 bread slices', 40.00, 40, 'plate'),
+(1, 'Poha', 'Light breakfast poha with onion', 20.00, 30, 'plate'),
+(1, 'Hooka Noodles', 'Delicious stir-fried Hakka noodles with veggies', 80.00, 25, 'plate'),
+(1, 'Chicken Dum Biriyani', 'Chicken 2 leg piece with Dum Rice, served with raita and salan.', 160.00, 30, 'plate'),
+
+-- Snacks
+(2, 'Lays Classic', 'Salted potato chips 26g', 10.00, 200, 'pack'),
+(2, 'Kurkure Masala', 'Spicy masala puffed snack 90g', 20.00, 150, 'pack'),
+(2, 'Parle-G Biscuits', 'Classic glucose biscuits', 10.00, 200, 'pack'),
+(2, 'Haldirams Bhujia', 'Aloo bhujia namkeen 200g', 35.00, 80, 'pack'),
+(2, 'Monaco Crackers', 'Light salted crackers', 20.00, 100, 'pack'),
+
+-- Beverages
+(3, 'Chai (Tea)', 'Hot masala tea', 10.00, 999, 'cup'),
+(3, 'Coffee', 'Hot instant coffee', 15.00, 999, 'cup'),
+(3, 'Frooti Mango', 'Mango fruit drink 200ml', 15.00, 100, 'bottle'),
+(3, 'Coca Cola 250ml', 'Chilled soft drink', 20.00, 80, 'bottle'),
+(3, 'Nimbu Pani', 'Fresh lemon water with salt/sugar', 15.00, 50, 'glass'),
+
+-- Medicine
+(4, 'Paracetamol 500mg', 'Fever & pain relief (strip of 10)', 15.00, 50, 'strip'),
+(4, 'Disprin', 'Headache relief tablet', 10.00, 40, 'strip'),
+(4, 'Eno Sachet', 'Acidity relief, any flavor', 10.00, 60, 'sachet'),
+(4, 'Band-Aid (5pcs)', 'Adhesive bandage strips', 20.00, 30, 'pack'),
+(4, 'Vicks VapoRub 25g', 'Cold and cough relief', 55.00, 25, 'bottle'),
+
+-- Grocery
+(5, 'Amul Butter 100g', 'Fresh white butter', 55.00, 40, 'piece'),
+(5, 'Eggs (6 pcs)', 'Farm fresh eggs', 60.00, 30, 'carton'),
+(5, 'Bread Loaf', 'Soft sandwich bread', 40.00, 25, 'loaf'),
+(5, 'Sugar 500g', 'Fine white sugar', 25.00, 50, 'pack'),
+(5, 'Tata Salt 1kg', 'Iodized salt', 20.00, 40, 'pack'),
+
+-- Stationery
+(6, 'Ball Pen (Blue)', 'Smooth writing pen', 10.00, 100, 'piece'),
+(6, 'A4 Sheets (100)', 'White printing paper', 60.00, 30, 'ream'),
+(6, 'Highlighter Set', 'Multi-color highlighters 4 pcs', 40.00, 40, 'set'),
+(6, 'Notebook 200 pages', 'Single line notebook', 50.00, 50, 'piece'),
+(6, 'Stapler', 'Small desk stapler with pins', 80.00, 20, 'piece'),
+
+-- Hygiene
+(7, 'Dove Soap 100g', 'Moisturizing beauty bar', 45.00, 60, 'piece'),
+(7, 'Head & Shoulders 180ml', 'Anti-dandruff shampoo', 140.00, 30, 'bottle'),
+(7, 'Colgate Toothpaste', 'Strong teeth toothpaste 150g', 60.00, 50, 'piece'),
+(7, 'Dettol Hand Wash 200ml', 'Antibacterial liquid soap', 75.00, 40, 'bottle'),
+(7, 'Harpic Toilet Cleaner', '500ml toilet cleaner', 80.00, 25, 'bottle'),
+
+-- Electronics
+(8, 'USB-C Charging Cable', '1m fast charging cable', 150.00, 20, 'piece'),
+(8, 'Phone Holder Clip', 'Universal clip phone stand', 80.00, 15, 'piece'),
+(8, 'Earphones (Wired)', 'Standard 3.5mm earphones', 120.00, 20, 'piece'),
+(8, '5V 2A Adapter', 'Phone charger adapter', 100.00, 20, 'piece'),
+(8, 'Extension Board 3m', '3 socket extension cord', 350.00, 10, 'piece');
+
+-- Wallets for students
+INSERT INTO wallet (user_id, balance) VALUES (2, 500.00), (3, 250.00);
+
+-- Assign category images to all products
+UPDATE products SET image = CONCAT('cat_', category_id, '.png');
+
+-- Assign specific images to food items
+UPDATE products SET image = 'food_veg_thali.png' WHERE name = 'Veg Thali';
+UPDATE products SET image = 'food_egg_fried_rice.png' WHERE name = 'Egg Fried Rice';
+UPDATE products SET image = 'food_maggi.png' WHERE name = 'Maggi Noodles';
+UPDATE products SET image = 'food_bread_omelette.png' WHERE name = 'Bread Omelette';
+UPDATE products SET image = 'food_poha.png' WHERE name = 'Poha';
+
+-- Assign specific images to snack items
+UPDATE products SET image = 'snack_lays.png' WHERE name = 'Lays Classic';
+UPDATE products SET image = 'snack_kurkure.png' WHERE name = 'Kurkure Masala';
+UPDATE products SET image = 'snack_parleg.png' WHERE name = 'Parle-G Biscuits';
+UPDATE products SET image = 'snack_bhujia.png' WHERE name = 'Haldirams Bhujia';
+
+-- Assign specific images to beverages
+UPDATE products SET image = 'tea_cup_plate.jpg' WHERE name = 'Chai (Tea)';
+UPDATE products SET image = 'bev_coffee.jpg' WHERE name = 'Coffee';
+UPDATE products SET image = 'bev_frooti.jpg' WHERE name = 'Frooti Mango';
+UPDATE products SET image = 'real_coke.jpg' WHERE name = 'Coca Cola 250ml';
+UPDATE products SET image = 'real_lemonade.jpg' WHERE name = 'Nimbu Pani';
+
+-- Assign specific images to medicine
+UPDATE products SET image = 'real_vicks.jpg' WHERE name = 'Vicks VapoRub 25g';
+UPDATE products SET image = 'real_bandaid.jpg' WHERE name = 'Band-Aid (5pcs)';
+UPDATE products SET image = 'eno_sachet.png' WHERE name = 'Eno Sachet';
+UPDATE products SET image = 'real_disprin.jpg' WHERE name = 'Disprin';
+
+-- Assign specific images to grocery
+UPDATE products SET image = 'amul_butter.png' WHERE name = 'Amul Butter 100g';
+UPDATE products SET image = 'fresh_eggs.png' WHERE name = 'Eggs (6 pcs)';
+UPDATE products SET image = 'bread_loaf.png' WHERE name = 'Bread Loaf';
+UPDATE products SET image = 'sugar_pack.png' WHERE name = 'Sugar 500g';
+UPDATE products SET image = 'tata_salt.png' WHERE name = 'Tata Salt 1kg';
+
+-- Assign specific images to stationery
+UPDATE products SET image = 'ball_pen.png' WHERE name = 'Ball Pen (Blue)';
+UPDATE products SET image = 'a4_sheets.png' WHERE name = 'A4 Sheets (100)';
+UPDATE products SET image = 'highlighter_set.png' WHERE name = 'Highlighter Set';
+UPDATE products SET image = 'notebook.png' WHERE name = 'Notebook 200 pages';
+UPDATE products SET image = 'stapler.png' WHERE name = 'Stapler';
+
+-- Assign specific images to hygiene
+UPDATE products SET image = 'dove_soap.png' WHERE name = 'Dove Soap 100g';
+UPDATE products SET image = 'head_shoulders.png' WHERE name = 'Head & Shoulders 180ml';
+UPDATE products SET image = 'colgate_toothpaste.png' WHERE name = 'Colgate Toothpaste';
+UPDATE products SET image = 'dettol_handwash.png' WHERE name = 'Dettol Hand Wash 200ml';
+UPDATE products SET image = 'harpic_cleaner.png' WHERE name = 'Harpic Toilet Cleaner';
+
+-- Assign specific images to Food & Meals
+UPDATE products SET image = 'hakka_noodles.png' WHERE name = 'Hooka Noodles';
+UPDATE products SET image = 'chicken_biriyani.png' WHERE name = 'Chicken Dum Biriyani';
+
+-- Assign specific images to electronics
+UPDATE products SET image = 'extension_board.png' WHERE name = 'Extension Board 3m';
+UPDATE products SET image = 'power_adapter.png' WHERE name = '5V 2A Adapter';
+UPDATE products SET image = 'wired_earphones.png' WHERE name = 'Earphones (Wired)';
+UPDATE products SET image = 'phone_holder.png' WHERE name = 'Phone Holder Clip';
+UPDATE products SET image = 'usb_c_cable.png' WHERE name = 'USB-C Charging Cable';
+
+
+
+=========================================================================
+FILE: download_invoice.php
+=========================================================================
+<?php
+require_once 'includes/config.php';
+
+if (!isLoggedIn()) {
+    die("Unauthorized access. Please login first.");
+}
+
+if (!isset($_GET['id']) || empty($_GET['id'])) {
+    die("Invalid invoice ID.");
+}
+
+$order_id = (int)$_GET['id'];
+$user_id = $_SESSION['user_id'];
+
+// Get order details
+$orderQuery = $conn->query("SELECT o.*, u.name as user_name, u.email, u.phone FROM orders o JOIN users u ON o.user_id = u.id WHERE o.id = $order_id AND o.user_id = $user_id");
+
+if ($orderQuery->num_rows == 0) {
+    die("Invoice not found or access denied.");
+}
+
+$order = $orderQuery->fetch_assoc();
+
+// Get order items
+$itemsQuery = $conn->query("SELECT oi.*, p.name as product_name FROM order_items oi JOIN products p ON oi.product_id = p.id WHERE oi.order_id = $order_id");
+$items = $itemsQuery->fetch_all(MYSQLI_ASSOC);
+
+?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>Invoice #<?= str_pad($order['id'], 5, '0', STR_PAD_LEFT) ?></title>
+    <style>
+        body {
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+            background: #f8f9fa;
+            color: #333;
+            margin: 0;
+            padding: 20px;
+        }
+        .invoice-box {
+            max-width: 800px;
+            margin: auto;
+            padding: 40px;
+            background: #fff;
+            border-radius: 12px;
+            box-shadow: 0 5px 20px rgba(0,0,0,0.05);
+        }
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 2px solid #eee;
+            padding-bottom: 20px;
+            margin-bottom: 30px;
+        }
+        .company-details {
+            text-align: right;
+            font-size: 0.9rem;
+            color: #666;
+        }
+        .company-details strong {
+            color: #333;
+            font-size: 1.2rem;
+            display: block;
+            margin-bottom: 5px;
+        }
+        .invoice-title-wrapper {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 30px;
+        }
+        .invoice-title h1 {
+            font-size: 2.5rem;
+            color: #2c3e50;
+            margin: 0 0 10px 0;
+            text-transform: uppercase;
+            letter-spacing: 2px;
+        }
+        .invoice-details {
+            font-size: 0.95rem;
+            color: #555;
+        }
+        .customer-info {
+            background: #f8f9fa;
+            padding: 20px;
+            border-radius: 8px;
+            margin-bottom: 30px;
+        }
+        .customer-info h3 {
+            margin-top: 0;
+            color: #2c3e50;
+            border-bottom: 1px solid #ddd;
+            padding-bottom: 10px;
+            margin-bottom: 15px;
+        }
+        .customer-info p {
+            margin: 5px 0;
+            color: #555;
+        }
+        table {
+            width: 100%;
+            line-height: normal;
+            border-collapse: collapse;
+        }
+        table th {
+            background-color: #2c3e50;
+            color: white;
+            padding: 12px;
+            text-align: left;
+            font-size: 0.9rem;
+            text-transform: uppercase;
+        }
+        table td {
+            padding: 12px;
+            border-bottom: 1px solid #eee;
+            color: #444;
+        }
+        table td.right, table th.right {
+            text-align: right;
+        }
+        table tr:last-child td {
+            border-bottom: none;
+        }
+        .total-section {
+            margin-top: 20px;
+            display: flex;
+            justify-content: flex-end;
+        }
+        .total-box {
+            width: 300px;
+            background: #f8f9fa;
+            padding: 20px;
+            border-radius: 8px;
+        }
+        .total-row {
+            display: flex;
+            justify-content: space-between;
+            margin-bottom: 10px;
+            font-size: 1rem;
+            color: #555;
+        }
+        .total-row.grand-total {
+            font-size: 1.3rem;
+            font-weight: 800;
+            color: #2c3e50;
+            border-top: 2px solid #ddd;
+            padding-top: 10px;
+            margin-top: 10px;
+            margin-bottom: 0;
+        }
+        .footer {
+            margin-top: 50px;
+            text-align: center;
+            color: #888;
+            font-size: 0.85rem;
+            border-top: 1px solid #eee;
+            padding-top: 20px;
+        }
+        .status-badge {
+            display: inline-block;
+            padding: 6px 12px;
+            border-radius: 20px;
+            font-size: 0.8rem;
+            font-weight: bold;
+            text-transform: uppercase;
+        }
+        .status-paid {
+            background: #e8f5e9;
+            color: #2e7d32;
+            border: 1px solid #c8e6c9;
+        }
+        .print-btn {
+            display: block;
+            width: 200px;
+            margin: 30px auto;
+            padding: 12px;
+            background: #00C853;
+            color: white;
+            text-align: center;
+            text-decoration: none;
+            border-radius: 6px;
+            font-weight: bold;
+            cursor: pointer;
+            border: none;
+            font-size: 1rem;
+            transition: 0.2s;
+        }
+        .print-btn:hover {
+            background: #00E676;
+            transform: translateY(-2px);
+        }
+        @media print {
+            body {
+                background: white;
+                padding: 0;
+            }
+            .invoice-box {
+                box-shadow: none;
+                padding: 0;
+                max-width: 100%;
+            }
+            .print-btn {
+                display: none;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div class="invoice-box">
+        <div class="header">
+            <div style="font-size: 2.2rem; font-weight: 900; color: #E63946; letter-spacing: -1px;">
+                HOSTEL<span style="color: #2C3E50;">CART</span>
+            </div>
+            <div class="company-details">
+                <strong>Hostel Cart Services</strong>
+                University Campus<br>
+                Student Hostel Block, Room 101<br>
+                support@hostelcart.com<br>
+                +1 (555) 123-4567
+            </div>
+        </div>
+
+        <div class="invoice-title-wrapper">
+            <div class="invoice-title">
+                <h1>INVOICE</h1>
+                <div class="status-badge status-paid">Paid</div>
+            </div>
+            <div class="invoice-details">
+                <strong>Invoice Number:</strong> #<?= str_pad($order['id'], 5, '0', STR_PAD_LEFT) ?><br>
+                <strong>Order Date:</strong> <?= date('F j, Y, h:i A', strtotime($order['created_at'])) ?><br>
+                <strong>Payment Method:</strong> <?= ucfirst($order['payment_method']) ?>
+            </div>
+        </div>
+
+        <div class="customer-info">
+            <h3>Billed To:</h3>
+            <p><strong>Name:</strong> <?= htmlspecialchars($order['user_name']) ?></p>
+            <p><strong>Delivery Room:</strong> <?= htmlspecialchars($order['delivery_room']) ?></p>
+            <p><strong>Phone:</strong> <?= htmlspecialchars($order['phone']) ?></p>
+            <p><strong>Email:</strong> <?= htmlspecialchars($order['email']) ?></p>
+        </div>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>Item Description</th>
+                    <th class="right">Price</th>
+                    <th class="right">Qty</th>
+                    <th class="right">Total</th>
+                </tr>
+            </thead>
+            <tbody>
+                <?php foreach($items as $item): ?>
+                <tr>
+                    <td><?= htmlspecialchars($item['product_name']) ?></td>
+                    <td class="right"><?= formatPrice($item['price']) ?></td>
+                    <td class="right"><?= $item['quantity'] ?></td>
+                    <td class="right"><?= formatPrice($item['price'] * $item['quantity']) ?></td>
+                </tr>
+                <?php endforeach; ?>
+            </tbody>
+        </table>
+
+        <div class="total-section">
+            <div class="total-box">
+                <div class="total-row">
+                    <span>Subtotal</span>
+                    <span><?= formatPrice($order['total_amount']) ?></span>
+                </div>
+                <div class="total-row grand-total">
+                    <span>Total</span>
+                    <span><?= formatPrice($order['total_amount']) ?></span>
+                </div>
+            </div>
+        </div>
+        
+        <?php if(!empty($order['notes'])): ?>
+        <div style="margin-top: 30px; font-style: italic; color: #666; background: #fff8e1; padding: 15px; border-left: 4px solid #ffb300;">
+            <strong>Order Notes:</strong> <?= htmlspecialchars($order['notes']) ?>
+        </div>
+        <?php endif; ?>
+
+        <div class="footer">
+            Thank you for your order! <br>
+            If you have any questions about this invoice, please contact our support team.
+        </div>
+        
+        <button class="print-btn" onclick="window.print()">
+            <svg style="width: 20px; height: 20px; vertical-align: middle; margin-right: 5px;" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"></path></svg> Download PDF
+        </button>
+    </div>
+
+    <script>
+        // Trigger print dialog automatically when the page loads
+        window.onload = function() {
+            setTimeout(function() {
+                window.print();
+            }, 500); // Slight delay for styles to load
+        }
+    </script>
+</body>
+</html>
+
+
+
+=========================================================================
+FILE: get_names.php
+=========================================================================
+<?php
+require 'includes/config.php';
+$res = $conn->query("SELECT id, name FROM products WHERE is_available=1 ORDER BY id DESC LIMIT 8");
+while($row = $res->fetch_assoc()) {
+    echo $row['id'] . " || " . $row['name'] . "\n";
+}
+?>
+
+
+
+=========================================================================
+FILE: index.php
+=========================================================================
+<?php
+require_once 'includes/config.php';
+$pageTitle = 'Home';
+
+// Get categories with product count
+$cats = $conn->query("SELECT c.*, COUNT(p.id) as product_count FROM categories c LEFT JOIN products p ON p.category_id = c.id AND p.is_available=1 GROUP BY c.id ORDER BY c.id");
+
+// Get featured products (latest 8)
+$featured = $conn->query("SELECT p.*, c.name as cat_name, c.icon as cat_icon FROM products p JOIN categories c ON p.category_id = c.id WHERE p.is_available=1 ORDER BY p.id DESC LIMIT 8");
+
+// Get ratings for all available products
+$allRatings = getProductRatings($conn);
+
+// Get cart items for current user
+$cartItems = [];
+if (isLoggedIn()) {
+    $cr = $conn->query("SELECT product_id, quantity FROM cart WHERE user_id=" . $_SESSION['user_id']);
+    while ($row = $cr->fetch_assoc()) $cartItems[$row['product_id']] = $row['quantity'];
+}
+
+// Stats
+$totalProds = $conn->query("SELECT COUNT(*) as c FROM products WHERE is_available=1")->fetch_assoc()['c'];
+$totalOrders = $conn->query("SELECT COUNT(*) as c FROM orders")->fetch_assoc()['c'];
+$totalStudents = $conn->query("SELECT COUNT(*) as c FROM users WHERE role='student'")->fetch_assoc()['c'];
+?>
+<?php include 'includes/header.php'; ?>
+
+<!-- HERO -->
+<section class="hero">
+    <div class="hero-content">
+        <div class="hero-tag">🏠 Hostel Students' Favourite Store</div>
+        <h1>Everything You Need, <span>Delivered to Your Room</span></h1>
+        <p>Food, snacks, medicine, grocery & more — order from your hostel and get it fast!</p>
+        <div class="hero-btns">
+            <a href="shop.php" class="btn-primary"><i class="fas fa-store"></i> Shop Now</a>
+            <?php if(!isLoggedIn()): ?>
+            <a href="register.php" class="btn-outline-white">Create Account →</a>
+            <?php else: ?>
+            <a href="orders.php" class="btn-outline-white">My Orders →</a>
+            <?php endif; ?>
+        </div>
+    </div>
+</section>
+
+<!-- STATS -->
+<div class="stats-bar">
+    <div class="stats-inner">
+        <div class="stat-item">
+            <div class="stat-num"><?= $totalProds ?>+</div>
+            <div class="stat-label">Products</div>
+        </div>
+        <div class="stat-item">
+            <div class="stat-num">8</div>
+            <div class="stat-label">Categories</div>
+        </div>
+        <div class="stat-item">
+            <div class="stat-num"><?= $totalOrders ?>+</div>
+            <div class="stat-label">Orders Delivered</div>
+        </div>
+        <div class="stat-item">
+            <div class="stat-num"><?= $totalStudents ?>+</div>
+            <div class="stat-label">Happy Students</div>
+        </div>
+    </div>
+</div>
+
+<!-- CATEGORIES -->
+<div class="container">
+    <div class="section">
+        <div class="section-header">
+            <h2 class="section-title">Shop by <span>Category</span></h2>
+            <a href="shop.php" class="see-all">See All <i class="fas fa-arrow-right"></i></a>
+        </div>
+        <div class="categories-grid">
+            <?php while($cat = $cats->fetch_assoc()): ?>
+            <a href="shop.php?category=<?= $cat['id'] ?>" class="cat-card">
+                <span class="cat-icon"><?= $cat['icon'] ?></span>
+                <div class="cat-name"><?= htmlspecialchars($cat['name']) ?></div>
+                <div class="cat-count"><?= $cat['product_count'] ?> items</div>
+            </a>
+            <?php endwhile; ?>
+        </div>
+    </div>
+
+    <!-- FEATURED PRODUCTS -->
+    <div class="section">
+        <div class="section-header">
+            <h2 class="section-title">🔥 Popular <span>Products</span></h2>
+            <a href="shop.php" class="see-all">View All <i class="fas fa-arrow-right"></i></a>
+        </div>
+        <div class="products-grid">
+            <?php while($p = $featured->fetch_assoc()): ?>
+            <div class="product-card">
+                <div class="product-img">
+                    <?php if($p['image'] && file_exists('uploads/products/'.$p['image'])): ?>
+                        <img src="uploads/products/<?= $p['image'] ?>" style="width:100%;height:100%;object-fit:cover;">
+                    <?php else: ?>
+                        <?= $p['cat_icon'] ?>
+                    <?php endif; ?>
+                    <?php if($p['stock'] <= 5 && $p['stock'] > 0): ?>
+                        <span class="product-badge">Only <?= $p['stock'] ?> left!</span>
+                    <?php endif; ?>
+                    <?php if($p['stock'] == 0): ?>
+                        <div class="out-of-stock-overlay">Out of Stock</div>
+                    <?php endif; ?>
+                </div>
+                <div class="product-body">
+                    <div class="product-cat"><?= htmlspecialchars($p['cat_name']) ?></div>
+                    <div class="product-name"><?= htmlspecialchars($p['name']) ?></div>
+                    <?php if(isset($allRatings[$p['id']])): ?>
+                        <?= renderStars($allRatings[$p['id']]['avg'], $allRatings[$p['id']]['count'], true) ?>
+                    <?php else: ?>
+                        <div class="star-rating stars-sm no-reviews"><i class="far fa-star"></i><i class="far fa-star"></i><i class="far fa-star"></i><i class="far fa-star"></i><i class="far fa-star"></i><span class="star-count">No reviews</span></div>
+                    <?php endif; ?>
+                    <div class="product-desc"><?= htmlspecialchars($p['description']) ?></div>
+                    <div class="product-footer">
+                        <div>
+                            <div class="product-price"><?= formatPrice($p['price']) ?></div>
+                            <div class="product-unit">/ <?= $p['unit'] ?></div>
+                        </div>
+                        <?php if($p['stock'] > 0): ?>
+                            <?php if(isset($cartItems[$p['id']])): ?>
+                            <div class="qty-controls" id="qty-<?= $p['id'] ?>">
+                                <button class="qty-btn" onclick="updateQty(<?= $p['id'] ?>, -1)">−</button>
+                                <span class="qty-num" id="qnum-<?= $p['id'] ?>"><?= $cartItems[$p['id']] ?></span>
+                                <button class="qty-btn" onclick="updateQty(<?= $p['id'] ?>, 1)">+</button>
+                            </div>
+                            <?php else: ?>
+                            <button class="add-btn" onclick="<?= isLoggedIn() ? "addToCart({$p['id']}, this)" : "window.location='/hostel_cart/login.php'" ?>">
+                                <i class="fas fa-plus"></i> Add
+                            </button>
+                            <?php endif; ?>
+                        <?php else: ?>
+                            <button class="add-btn" disabled>Sold Out</button>
+                        <?php endif; ?>
+                    </div>
+                </div>
+            </div>
+            <?php endwhile; ?>
+        </div>
+    </div>
+
+    <!-- PROMO BANNER -->
+    <div class="section">
+        <div style="background: linear-gradient(135deg, var(--dark), #0F3460); border-radius: 20px; padding: 40px; display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 20px;">
+            <div>
+                <div style="color: var(--primary); font-weight: 800; font-size: 0.9rem; margin-bottom: 8px;">🎉 STUDENT OFFER</div>
+                <div style="color: white; font-size: 1.8rem; font-weight: 900; margin-bottom: 8px;">Add ₹500 to Wallet<br><span style="color: var(--accent);">Get ₹50 Bonus!</span></div>
+                <div style="color: rgba(255,255,255,0.6); font-size: 0.95rem;">Use wallet for faster checkout on all orders</div>
+            </div>
+            <a href="<?= isLoggedIn() ? 'profile.php' : 'register.php' ?>" class="btn-primary" style="font-size: 1rem;">
+                <?= isLoggedIn() ? 'Top Up Wallet' : 'Sign Up Now' ?> <i class="fas fa-arrow-right"></i>
+            </a>
+        </div>
+    </div>
+</div>
+
+<?php include 'includes/footer.php'; ?>
+
+
+
+=========================================================================
+FILE: login.php
+=========================================================================
+<?php
+require_once 'includes/config.php';
+$pageTitle = 'Login';
+if (isLoggedIn()) redirect('index.php');
+
+$error = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $email = sanitize($conn, $_POST['email'] ?? '');
+    $password = $_POST['password'] ?? '';
+    
+    $user = $conn->query("SELECT * FROM users WHERE email='$email'")->fetch_assoc();
+    if ($user && password_verify($password, $user['password'])) {
+        $_SESSION['user_id'] = $user['id'];
+        $_SESSION['name'] = $user['name'];
+        $_SESSION['email'] = $user['email'];
+        $_SESSION['role'] = $user['role'];
+        $_SESSION['room'] = $user['room_number'];
+        redirect($user['role'] === 'admin' ? 'admin/dashboard.php' : 'index.php');
+    } else {
+        $error = 'Invalid email or password';
+    }
+}
+?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login | HostelCart</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="/hostel_cart/css/style.css">
+</head>
+<body>
+<div class="auth-page">
+    <div class="auth-card">
+        <div class="auth-logo">
+            <div class="emoji">🛒</div>
+            <h1>Welcome Back!</h1>
+            <p>Login to your HostelCart account</p>
+        </div>
+        
+        <?php if($error): ?>
+        <div class="alert alert-danger"><i class="fas fa-exclamation-circle"></i> <?= htmlspecialchars($error) ?></div>
+        <?php endif; ?>
+
+        <form method="POST">
+            <div class="form-group">
+                <label>Email Address</label>
+                <input type="email" name="email" placeholder="your@email.com" value="<?= htmlspecialchars($_POST['email'] ?? '') ?>" required>
+            </div>
+            <div class="form-group">
+                <label>Password</label>
+                <input type="password" name="password" placeholder="••••••••" required>
+            </div>
+            <button type="submit" class="form-submit">
+                <i class="fas fa-sign-in-alt"></i> Login to HostelCart
+            </button>
+        </form>
+
+        <div style="margin-top:20px; padding:14px; background:var(--bg); border-radius:12px; font-size:0.82rem; color:var(--text-muted);">
+            <strong>Demo accounts:</strong><br>
+            Student: rahul@student.com / student123<br>
+            Admin: admin@hostel.com / admin123
+        </div>
+
+        <div class="auth-link">
+            Don't have an account? <a href="register.php">Sign up free</a>
+        </div>
+    </div>
+</div>
+</body>
+</html>
+
+
+
+=========================================================================
+FILE: logout.php
+=========================================================================
+<?php
+require_once 'includes/config.php';
+
+// Unset all session variables
+$_SESSION = array();
+
+// Delete the session cookie
+if (ini_get("session.use_cookies")) {
+    $params = session_get_cookie_params();
+    setcookie(session_name(), '', time() - 42000,
+        $params["path"], $params["domain"],
+        $params["secure"], $params["httponly"]
+    );
+}
+
+// Destroy the session
+session_destroy();
+
+// Redirect to login page
+redirect('login.php');
+?>
+
+
+
+=========================================================================
+FILE: orders.php
+=========================================================================
+<?php
+require_once 'includes/config.php';
+$pageTitle = 'My Orders';
+if (!isLoggedIn()) redirect('login.php');
+
+$user_id = $_SESSION['user_id'];
+$orders = $conn->query("SELECT * FROM orders WHERE user_id=$user_id ORDER BY created_at DESC");
+$statusIcons = ['pending'=>'⏳','confirmed'=>'✅','preparing'=>'👨‍🍳','delivered'=>'🏠','cancelled'=>'❌'];
+
+// Fetch user's existing reviews
+$userReviews = [];
+$revRes = $conn->query("SELECT product_id, order_id, rating, review_text FROM reviews WHERE user_id=$user_id");
+if ($revRes) {
+    while ($rv = $revRes->fetch_assoc()) {
+        $userReviews[$rv['order_id'] . '_' . $rv['product_id']] = $rv;
+    }
+}
+
+// Fetch new order details for popup
+$newOrder = null;
+$newOrderItems = [];
+if (isset($_GET['new'])) {
+    $newOrderId = (int)$_GET['new'];
+    $res = $conn->query("SELECT * FROM orders WHERE id=$newOrderId AND user_id=$user_id");
+    if ($res && $res->num_rows > 0) {
+        $newOrder = $res->fetch_assoc();
+        $oi = $conn->query("SELECT oi.*, p.name, cat.icon FROM order_items oi JOIN products p ON oi.product_id=p.id JOIN categories cat ON p.category_id=cat.id WHERE oi.order_id=$newOrderId");
+        $newOrderItems = $oi->fetch_all(MYSQLI_ASSOC);
+    }
+}
+?>
+<?php include 'includes/header.php'; ?>
+
+<div class="page-header">
+    <div class="container">
+        <div class="breadcrumb">
+            <a href="index.php">Home</a> <i class="fas fa-chevron-right" style="font-size:0.7rem"></i> <span>My Orders</span>
+        </div>
+        <h1>📦 My Orders</h1>
+        <p>Track all your hostel cart orders</p>
+    </div>
+</div>
+
+<div class="container">
+    <?php if($orders->num_rows == 0): ?>
+    <div style="text-align:center; padding:60px; background:white; border-radius:16px; box-shadow:var(--shadow);">
+        <div style="font-size:4rem; margin-bottom:16px;">📦</div>
+        <h3 style="color:var(--dark); margin-bottom:8px;">No orders yet</h3>
+        <p style="color:var(--text-muted);">Start shopping and place your first order!</p>
+        <a href="shop.php" class="btn-primary" style="display:inline-flex; margin-top:20px;">Shop Now</a>
+    </div>
+    <?php else: ?>
+    <div class="orders-list">
+        <?php while($order = $orders->fetch_assoc()): 
+            $oi = $conn->query("SELECT oi.*, p.name, cat.icon FROM order_items oi JOIN products p ON oi.product_id=p.id JOIN categories cat ON p.category_id=cat.id WHERE oi.order_id={$order['id']}");
+            $orderItems = $oi->fetch_all(MYSQLI_ASSOC);
+        ?>
+        <div class="order-card">
+            <div class="order-card-header">
+                <div>
+                    <div class="order-id">Order #<?= str_pad($order['id'], 5, '0', STR_PAD_LEFT) ?></div>
+                    <div style="font-size:0.8rem; color:var(--text-muted); margin-top:2px;"><?= date('d M Y, h:i A', strtotime($order['created_at'])) ?></div>
+                </div>
+                <div style="display:flex; align-items:center; gap:12px;">
+                    <a href="download_invoice.php?id=<?= $order['id'] ?>" target="_blank" style="background:#00C853; color:white; padding:6px 12px; border-radius:8px; font-size:0.8rem; font-weight:700; text-decoration:none; display:flex; align-items:center; gap:6px; box-shadow:0 4px 10px rgba(0,200,83,0.3);"><i class="fas fa-file-invoice"></i> Download Invoice</a>
+                    <div class="order-total-amount"><?= formatPrice($order['total_amount']) ?></div>
+                    <span class="order-status status-<?= $order['status'] ?>"><?= $statusIcons[$order['status']] ?> <?= ucfirst($order['status']) ?></span>
+                </div>
+            </div>
+            <div class="order-card-body">
+                <div class="order-meta">
+                    <div class="order-meta-item"><i class="fas fa-map-marker-alt"></i> Room <?= htmlspecialchars($order['delivery_room']) ?></div>
+                    <div class="order-meta-item"><i class="fas fa-credit-card"></i> <?= ucfirst($order['payment_method']) ?></div>
+                    <div class="order-meta-item"><i class="fas fa-box"></i> <?= count($orderItems) ?> item(s)</div>
+                </div>
+                <div class="order-items-preview" style="margin-top:12px;">
+                    <?php foreach($orderItems as $oi): 
+                        $reviewKey = $order['id'] . '_' . $oi['product_id'];
+                        $existingReview = $userReviews[$reviewKey] ?? null;
+                    ?>
+                    <span class="order-item-tag">
+                        <?= $oi['icon'] ?> <?= htmlspecialchars($oi['name']) ?> × <?= $oi['quantity'] ?>
+                        <?php if($order['status'] === 'delivered'): ?>
+                            <?php if($existingReview): ?>
+                                <span class="review-badge rated" title="You rated <?= $existingReview['rating'] ?>/5">
+                                    <?php for($s=1;$s<=5;$s++): ?><i class="<?= $s<=$existingReview['rating']?'fas':'far' ?> fa-star"></i><?php endfor; ?>
+                                </span>
+                            <?php else: ?>
+                                <button class="review-badge rate-btn" onclick="openReviewModal(<?= $oi['product_id'] ?>, <?= $order['id'] ?>, '<?= htmlspecialchars(addslashes($oi['name'])) ?>', '<?= $oi['icon'] ?>')">⭐ Rate</button>
+                            <?php endif; ?>
+                        <?php endif; ?>
+                    </span>
+                    <?php endforeach; ?>
+                </div>
+                <?php if($order['notes']): ?>
+                <div style="margin-top:10px; font-size:0.82rem; color:var(--text-muted); font-style:italic;">📝 "<?= htmlspecialchars($order['notes']) ?>"</div>
+                <?php endif; ?>
+
+                <!-- Order Timeline -->
+                <?php if($order['status'] !== 'cancelled'): ?>
+                <div style="margin-top:16px; padding-top:14px; border-top:1px solid var(--border);">
+                    <div style="display:flex; align-items:center; gap:0; position:relative;">
+                        <?php 
+                        $steps = ['pending','confirmed','preparing','delivered'];
+                        $icons = ['⏳','✅','👨‍🍳','🏠'];
+                        $labels = ['Placed','Confirmed','Preparing','Delivered'];
+                        $currentStep = array_search($order['status'], $steps);
+                        if($currentStep === false) $currentStep = -1;
+                        foreach($steps as $i => $step): 
+                            $done = $i <= $currentStep;
+                        ?>
+                        <div style="flex:1; text-align:center; position:relative;">
+                            <div style="width:32px; height:32px; border-radius:50%; background:<?= $done ? 'var(--primary)' : 'var(--border)' ?>; color:<?= $done ? 'white' : 'var(--text-muted)' ?>; display:flex; align-items:center; justify-content:center; font-size:0.85rem; margin:0 auto; z-index:1; position:relative;"><?= $done ? $icons[$i] : ($i+1) ?></div>
+                            <div style="font-size:0.7rem; font-weight:700; color:<?= $done ? 'var(--primary)' : 'var(--text-muted)' ?>; margin-top:5px;"><?= $labels[$i] ?></div>
+                            <?php if($i < count($steps)-1): ?>
+                            <div style="position:absolute; top:16px; left:50%; right:-50%; height:2px; background:<?= $i < $currentStep ? 'var(--primary)' : 'var(--border)' ?>; z-index:0;"></div>
+                            <?php endif; ?>
+                        </div>
+                        <?php endforeach; ?>
+                    </div>
+                </div>
+                <?php endif; ?>
+            </div>
+        </div>
+        <?php endwhile; ?>
+    </div>
+    <?php endif; ?>
+    <div style="height:40px;"></div>
+</div>
+
+<!-- ========== ORDER SUCCESS POPUP ========== -->
+<?php if($newOrder): ?>
+<style>
+/* ---- Order Success Modal ---- */
+.order-success-overlay {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    background: rgba(10, 10, 30, 0.75);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    z-index: 20000;
+    opacity: 0;
+    animation: osOverlayIn 0.4s ease forwards;
+}
+@keyframes osOverlayIn {
+    to { opacity: 1; }
+}
+.order-success-modal {
+    background: #fff;
+    width: 92%;
+    max-width: 480px;
+    border-radius: 28px;
+    overflow: hidden;
+    box-shadow: 0 30px 80px rgba(0,0,0,0.35);
+    transform: scale(0.7) translateY(40px);
+    animation: osModalIn 0.5s 0.15s cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+    position: relative;
+}
+@keyframes osModalIn {
+    to { transform: scale(1) translateY(0); }
+}
+
+/* Top gradient banner */
+.os-banner {
+    background: linear-gradient(135deg, #00C853 0%, #00E676 50%, #69F0AE 100%);
+    padding: 40px 24px 32px;
+    text-align: center;
+    position: relative;
+    overflow: hidden;
+}
+.os-banner::before {
+    content: '';
+    position: absolute;
+    top: -50%; left: -50%;
+    width: 200%; height: 200%;
+    background: radial-gradient(circle, rgba(255,255,255,0.15) 0%, transparent 70%);
+    animation: osPulse 3s ease-in-out infinite;
+}
+@keyframes osPulse {
+    0%, 100% { transform: scale(1); opacity: 0.5; }
+    50% { transform: scale(1.3); opacity: 0; }
+}
+
+/* Animated checkmark circle */
+.os-check-wrap {
+    width: 88px; height: 88px;
+    margin: 0 auto 16px;
+    position: relative;
+}
+.os-check-circle {
+    width: 88px; height: 88px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.25);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    animation: osCheckBounce 0.6s 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+@keyframes osCheckBounce {
+    from { transform: scale(0); }
+    to { transform: scale(1); }
+}
+.os-check-circle svg {
+    width: 48px; height: 48px;
+}
+.os-check-circle svg .checkmark-path {
+    stroke: #fff;
+    stroke-width: 3;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    fill: none;
+    stroke-dasharray: 48;
+    stroke-dashoffset: 48;
+    animation: osDrawCheck 0.5s 0.9s ease forwards;
+}
+@keyframes osDrawCheck {
+    to { stroke-dashoffset: 0; }
+}
+
+.os-banner h2 {
+    color: #fff;
+    font-size: 1.6rem;
+    font-weight: 900;
+    margin: 0;
+    text-shadow: 0 2px 10px rgba(0,0,0,0.15);
+    letter-spacing: -0.5px;
+}
+.os-banner p {
+    color: rgba(255,255,255,0.9);
+    font-size: 0.95rem;
+    margin: 6px 0 0;
+    font-weight: 600;
+}
+
+/* Order details body */
+.os-body {
+    padding: 28px 28px 24px;
+}
+.os-order-id {
+    text-align: center;
+    font-size: 0.82rem;
+    font-weight: 800;
+    color: #00C853;
+    background: #e8f5e9;
+    display: inline-block;
+    padding: 6px 18px;
+    border-radius: 50px;
+    margin: 0 auto 20px;
+    letter-spacing: 0.5px;
+}
+.os-order-id-wrap {
+    text-align: center;
+}
+.os-detail-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    margin-bottom: 20px;
+}
+.os-detail-card {
+    background: #f8f9fc;
+    padding: 14px 16px;
+    border-radius: 14px;
+    border: 1px solid #eef0f5;
+}
+.os-detail-card .os-label {
+    font-size: 0.7rem;
+    font-weight: 800;
+    color: #999;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 4px;
+}
+.os-detail-card .os-value {
+    font-size: 0.95rem;
+    font-weight: 800;
+    color: #1a1a2e;
+}
+
+/* Items list */
+.os-items {
+    margin-bottom: 20px;
+}
+.os-items-title {
+    font-size: 0.75rem;
+    font-weight: 800;
+    color: #999;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+    margin-bottom: 10px;
+}
+.os-item-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 8px 0;
+    border-bottom: 1px solid #f0f0f5;
+}
+.os-item-row:last-child {
+    border-bottom: none;
+}
+.os-item-left {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+}
+.os-item-icon {
+    font-size: 1.3rem;
+}
+.os-item-name {
+    font-weight: 700;
+    font-size: 0.88rem;
+    color: #1a1a2e;
+}
+.os-item-qty {
+    font-size: 0.78rem;
+    color: #999;
+    font-weight: 600;
+}
+.os-item-price {
+    font-weight: 800;
+    font-size: 0.88rem;
+    color: #1a1a2e;
+}
+
+/* Total */
+.os-total-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 14px 18px;
+    background: linear-gradient(135deg, #f0fdf4, #e8f5e9);
+    border-radius: 14px;
+    margin-bottom: 22px;
+    border: 1px solid #c8e6c9;
+}
+.os-total-label {
+    font-weight: 800;
+    font-size: 0.95rem;
+    color: #2e7d32;
+}
+.os-total-amount {
+    font-size: 1.3rem;
+    font-weight: 900;
+    color: #1b5e20;
+}
+
+/* Buttons */
+.os-actions {
+    display: flex;
+    gap: 12px;
+}
+.os-btn-primary {
+    flex: 2;
+    background: linear-gradient(135deg, #00C853, #00E676);
+    color: white;
+    padding: 15px;
+    border-radius: 14px;
+    font-weight: 800;
+    font-size: 1rem;
+    border: none;
+    cursor: pointer;
+    transition: all 0.25s;
+    text-decoration: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+}
+.os-btn-primary:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 10px 25px rgba(0, 200, 83, 0.35);
+}
+.os-btn-secondary {
+    flex: 1;
+    background: #f0f2f5;
+    color: #1a1a2e;
+    padding: 15px;
+    border-radius: 14px;
+    font-weight: 800;
+    font-size: 0.9rem;
+    border: none;
+    cursor: pointer;
+    transition: all 0.25s;
+    text-decoration: none;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+}
+.os-btn-secondary:hover {
+    background: #e4e6eb;
+    transform: translateY(-2px);
+}
+
+/* Close button */
+.os-close {
+    position: absolute;
+    top: 16px; right: 16px;
+    width: 36px; height: 36px;
+    background: rgba(255,255,255,0.25);
+    border: none;
+    border-radius: 50%;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.3rem;
+    color: white;
+    z-index: 10;
+    transition: 0.25s;
+    backdrop-filter: blur(4px);
+}
+.os-close:hover {
+    background: rgba(255,255,255,0.4);
+    transform: rotate(90deg);
+}
+
+/* Confetti canvas */
+#confetti-canvas {
+    position: fixed;
+    top: 0; left: 0;
+    width: 100%; height: 100%;
+    pointer-events: none;
+    z-index: 20001;
+}
+
+/* Delivery ETA */
+.os-eta {
+    text-align: center;
+    margin-bottom: 20px;
+    padding: 12px;
+    background: #fff8e1;
+    border-radius: 12px;
+    border: 1px solid #ffe082;
+}
+.os-eta-icon {
+    font-size: 1.5rem;
+    display: block;
+    margin-bottom: 4px;
+}
+.os-eta-text {
+    font-weight: 800;
+    color: #f57f17;
+    font-size: 0.9rem;
+}
+.os-eta-sub {
+    font-size: 0.78rem;
+    color: #999;
+    font-weight: 600;
+}
+
+/* Responsive */
+@media (max-width: 500px) {
+    .order-success-modal {
+        width: 96%;
+        border-radius: 22px;
+    }
+    .os-banner { padding: 30px 18px 24px; }
+    .os-banner h2 { font-size: 1.35rem; }
+    .os-body { padding: 20px 18px 18px; }
+    .os-detail-grid { gap: 10px; }
+    .os-actions { flex-direction: column; }
+    .os-btn-secondary { flex: 1; }
+}
+</style>
+
+<canvas id="confetti-canvas"></canvas>
+<div class="order-success-overlay" id="orderSuccessModal">
+    <div class="order-success-modal">
+        <button class="os-close" id="osClose" title="Close">&times;</button>
+
+        <!-- Green success banner -->
+        <div class="os-banner">
+            <div class="os-check-wrap">
+                <div class="os-check-circle">
+                    <svg viewBox="0 0 48 48">
+                        <path class="checkmark-path" d="M12 24 L21 33 L36 16" />
+                    </svg>
+                </div>
+            </div>
+            <h2>Order Placed! 🎉</h2>
+            <p>Your order is being prepared</p>
+        </div>
+
+        <!-- Order body -->
+        <div class="os-body">
+            <div class="os-order-id-wrap">
+                <span class="os-order-id">ORDER #<?= str_pad($newOrder['id'], 5, '0', STR_PAD_LEFT) ?></span>
+            </div>
+
+            <!-- ETA -->
+            <div class="os-eta">
+                <span class="os-eta-icon">🛵</span>
+                <div class="os-eta-text">Estimated Delivery: 15–25 mins</div>
+                <div class="os-eta-sub">We'll deliver straight to your room!</div>
+            </div>
+
+            <!-- Details grid -->
+            <div class="os-detail-grid">
+                <div class="os-detail-card">
+                    <div class="os-label">Delivery Room</div>
+                    <div class="os-value">🚪 <?= htmlspecialchars($newOrder['delivery_room']) ?></div>
+                </div>
+                <div class="os-detail-card">
+                    <div class="os-label">Payment</div>
+                    <div class="os-value"><?= $newOrder['payment_method'] === 'cash' ? '💵' : ($newOrder['payment_method'] === 'upi' ? '📱' : '💳') ?> <?= ucfirst($newOrder['payment_method']) ?></div>
+                </div>
+            </div>
+
+            <!-- Items list -->
+            <div class="os-items">
+                <div class="os-items-title">Order Items</div>
+                <?php foreach($newOrderItems as $item): ?>
+                <div class="os-item-row">
+                    <div class="os-item-left">
+                        <span class="os-item-icon"><?= $item['icon'] ?></span>
+                        <div>
+                            <div class="os-item-name"><?= htmlspecialchars($item['name']) ?></div>
+                            <div class="os-item-qty">× <?= $item['quantity'] ?></div>
+                        </div>
+                    </div>
+                    <div class="os-item-price"><?= formatPrice($item['price'] * $item['quantity']) ?></div>
+                </div>
+                <?php endforeach; ?>
+            </div>
+
+            <!-- Total -->
+            <div class="os-total-row">
+                <span class="os-total-label">Total Paid</span>
+                <span class="os-total-amount"><?= formatPrice($newOrder['total_amount']) ?></span>
+            </div>
+
+            <!-- Action buttons -->
+            <div class="os-actions">
+                <button class="os-btn-primary" onclick="document.getElementById('orderSuccessModal').style.display='none'; document.getElementById('confetti-canvas').style.display='none';">
+                    <i class="fas fa-check"></i> View My Orders
+                </button>
+                <a class="os-btn-secondary" href="shop.php">
+                    <i class="fas fa-store"></i> Shop More
+                </a>
+            </div>
+        </div>
+    </div>
+</div>
+
+<script>
+// ---- Confetti Animation ----
+(function() {
+    const canvas = document.getElementById('confetti-canvas');
+    const ctx = canvas.getContext('2d');
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+
+    const colors = ['#00C853','#FF6B35','#FFD600','#2979FF','#FF4081','#00BFA5','#AA00FF','#FF9100'];
+    const confetti = [];
+    const total = 150;
+
+    for (let i = 0; i < total; i++) {
+        confetti.push({
+            x: Math.random() * canvas.width,
+            y: Math.random() * canvas.height - canvas.height,
+            w: Math.random() * 10 + 5,
+            h: Math.random() * 6 + 3,
+            color: colors[Math.floor(Math.random() * colors.length)],
+            vx: (Math.random() - 0.5) * 4,
+            vy: Math.random() * 3 + 2,
+            rot: Math.random() * 360,
+            rotSpeed: (Math.random() - 0.5) * 10,
+            opacity: 1
+        });
+    }
+
+    let frame = 0;
+    const maxFrames = 200;
+
+    function draw() {
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+        frame++;
+
+        confetti.forEach(c => {
+            c.x += c.vx;
+            c.y += c.vy;
+            c.rot += c.rotSpeed;
+            c.vy += 0.04;
+
+            if (frame > maxFrames - 60) {
+                c.opacity = Math.max(0, c.opacity - 0.02);
+            }
+
+            ctx.save();
+            ctx.translate(c.x, c.y);
+            ctx.rotate(c.rot * Math.PI / 180);
+            ctx.globalAlpha = c.opacity;
+            ctx.fillStyle = c.color;
+            ctx.fillRect(-c.w / 2, -c.h / 2, c.w, c.h);
+            ctx.restore();
+        });
+
+        if (frame < maxFrames) {
+            requestAnimationFrame(draw);
+        } else {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            canvas.style.display = 'none';
+        }
+    }
+
+    draw();
+
+    window.addEventListener('resize', () => {
+        canvas.width = window.innerWidth;
+        canvas.height = window.innerHeight;
+    });
+})();
+
+// ---- Modal Controls ----
+document.getElementById('osClose').addEventListener('click', function() {
+    const modal = document.getElementById('orderSuccessModal');
+    modal.style.opacity = '0';
+    modal.style.transition = 'opacity 0.3s ease';
+    setTimeout(() => { modal.style.display = 'none'; }, 300);
+    document.getElementById('confetti-canvas').style.display = 'none';
+});
+
+document.getElementById('orderSuccessModal').addEventListener('click', function(e) {
+    if (e.target === this) {
+        this.style.opacity = '0';
+        this.style.transition = 'opacity 0.3s ease';
+        setTimeout(() => { this.style.display = 'none'; }, 300);
+        document.getElementById('confetti-canvas').style.display = 'none';
+    }
+});
+</script>
+<?php endif; ?>
+
+<?php include 'includes/footer.php'; ?>
+
+<!-- Review Modal -->
+<div class="review-modal-overlay" id="reviewModal">
+    <div class="review-modal">
+        <button class="review-modal-close" onclick="closeReviewModal()">&times;</button>
+        <div class="review-modal-header">
+            <span class="review-modal-icon" id="reviewProductIcon"></span>
+            <h3 id="reviewProductName"></h3>
+            <p>How was this product?</p>
+        </div>
+        <div class="review-modal-body">
+            <div class="star-picker" id="starPicker">
+                <i class="far fa-star" data-rating="1"></i>
+                <i class="far fa-star" data-rating="2"></i>
+                <i class="far fa-star" data-rating="3"></i>
+                <i class="far fa-star" data-rating="4"></i>
+                <i class="far fa-star" data-rating="5"></i>
+            </div>
+            <div class="star-picker-label" id="starLabel">Tap a star to rate</div>
+            <textarea id="reviewText" class="review-textarea" placeholder="Write a review (optional)..."></textarea>
+            <input type="hidden" id="reviewProductId">
+            <input type="hidden" id="reviewOrderId">
+            <input type="hidden" id="reviewRating" value="0">
+            <button class="review-submit-btn" id="reviewSubmitBtn" onclick="submitReview()" disabled>
+                <i class="fas fa-paper-plane"></i> Submit Review
+            </button>
+        </div>
+    </div>
+</div>
+
+
+
+=========================================================================
+FILE: profile.php
+=========================================================================
+<?php
+require_once 'includes/config.php';
+$pageTitle = 'Profile';
+if (!isLoggedIn()) redirect('login.php');
+
+$user_id = $_SESSION['user_id'];
+$user = $conn->query("SELECT * FROM users WHERE id=$user_id")->fetch_assoc();
+$wallet = getWalletBalance($conn, $user_id);
+$orderCount = $conn->query("SELECT COUNT(*) as c FROM orders WHERE user_id=$user_id")->fetch_assoc()['c'];
+$totalSpent = $conn->query("SELECT COALESCE(SUM(total_amount),0) as s FROM orders WHERE user_id=$user_id AND status='delivered'")->fetch_assoc()['s'];
+
+$msg = $err = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $action = $_POST['action'] ?? '';
+    if ($action === 'profile') {
+        $name = sanitize($conn, $_POST['name']);
+        $phone = sanitize($conn, $_POST['phone']);
+        $room = sanitize($conn, $_POST['room_number']);
+        $conn->query("UPDATE users SET name='$name', phone='$phone', room_number='$room' WHERE id=$user_id");
+        $_SESSION['name'] = $name;
+        $_SESSION['room'] = $room;
+        $msg = 'Profile updated!';
+        $user = $conn->query("SELECT * FROM users WHERE id=$user_id")->fetch_assoc();
+    } elseif ($action === 'wallet') {
+        $amount = (float)($_POST['amount'] ?? 0);
+        if ($amount >= 10 && $amount <= 5000) {
+            $conn->query("UPDATE wallet SET balance = balance + $amount WHERE user_id=$user_id");
+            $wallet = getWalletBalance($conn, $user_id);
+            $msg = formatPrice($amount) . ' added to your wallet!';
+        } else {
+            $err = 'Enter amount between ₹10 and ₹5000';
+        }
+    } elseif ($action === 'password') {
+        $old = $_POST['old_password'];
+        $new = $_POST['new_password'];
+        if (password_verify($old, $user['password'])) {
+            if (strlen($new) >= 6) {
+                $hash = password_hash($new, PASSWORD_DEFAULT);
+                $conn->query("UPDATE users SET password='$hash' WHERE id=$user_id");
+                $msg = 'Password changed!';
+            } else $err = 'New password must be 6+ chars';
+        } else $err = 'Wrong current password';
+    }
+}
+?>
+<?php include 'includes/header.php'; ?>
+<div class="page-header">
+    <div class="container">
+        <h1>👤 My Profile</h1>
+        <p>Manage your account settings</p>
+    </div>
+</div>
+<div class="container">
+    <?php if($msg): ?><div class="alert alert-success"><i class="fas fa-check-circle"></i> <?= $msg ?></div><?php endif; ?>
+    <?php if($err): ?><div class="alert alert-danger"><i class="fas fa-exclamation-circle"></i> <?= $err ?></div><?php endif; ?>
+    
+    <div class="profile-layout">
+        <!-- Sidebar -->
+        <div>
+            <div class="profile-card">
+                <div class="profile-avatar"><?= strtoupper(substr($user['name'], 0, 1)) ?></div>
+                <div class="profile-name"><?= htmlspecialchars($user['name']) ?></div>
+                <div class="profile-email"><?= htmlspecialchars($user['email']) ?></div>
+                <div style="margin-top:12px; padding:8px 16px; background:rgba(78,205,196,0.1); border-radius:10px; font-size:0.8rem; color:var(--secondary); font-weight:700;">
+                    🏠 Room <?= htmlspecialchars($user['room_number'] ?: 'Not set') ?>
+                </div>
+                <div class="profile-stats">
+                    <div class="profile-stat">
+                        <div class="profile-stat-num"><?= $orderCount ?></div>
+                        <div class="profile-stat-label">Orders</div>
+                    </div>
+                    <div class="profile-stat">
+                        <div class="profile-stat-num"><?= formatPrice($wallet) ?></div>
+                        <div class="profile-stat-label">Wallet</div>
+                    </div>
+                </div>
+                <div style="margin-top:12px; text-align:center; font-size:0.8rem; color:var(--text-muted);">
+                    Total Spent: <strong style="color:var(--primary);"><?= formatPrice($totalSpent) ?></strong>
+                </div>
+            </div>
+        </div>
+
+        <!-- Main Content -->
+        <div>
+            <!-- Wallet -->
+            <div style="background:linear-gradient(135deg, var(--dark), #0F3460); border-radius:var(--radius); padding:24px; margin-bottom:20px; color:white;">
+                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:16px;">
+                    <div>
+                        <div style="font-size:0.8rem; opacity:0.6; margin-bottom:4px;">WALLET BALANCE</div>
+                        <div style="font-size:2rem; font-weight:900; font-family:'Space Mono',monospace; color:var(--accent);"><?= formatPrice($wallet) ?></div>
+                    </div>
+                    <div style="font-size:3rem;">💳</div>
+                </div>
+                <form method="POST" style="display:flex; gap:10px;">
+                    <input type="hidden" name="action" value="wallet">
+                    <input type="number" name="amount" min="10" max="5000" step="10" placeholder="Amount (₹10–₹5000)"
+                           style="flex:1; padding:12px 16px; border-radius:12px; border:none; font-family:'Nunito',sans-serif; font-weight:700; font-size:0.95rem; outline:none;">
+                    <button type="submit" class="btn-primary">Add Money</button>
+                </form>
+            </div>
+
+            <!-- Edit Profile -->
+            <div style="background:white; border-radius:var(--radius); box-shadow:var(--shadow); padding:24px; margin-bottom:20px;">
+                <h3 style="font-size:1.1rem; font-weight:900; margin-bottom:20px;">Edit Profile</h3>
+                <form method="POST">
+                    <input type="hidden" name="action" value="profile">
+                    <div class="form-row">
+                        <div class="form-group">
+                            <label>Full Name</label>
+                            <input type="text" name="name" value="<?= htmlspecialchars($user['name']) ?>" required>
+                        </div>
+                        <div class="form-group">
+                            <label>Phone</label>
+                            <input type="tel" name="phone" value="<?= htmlspecialchars($user['phone']) ?>">
+                        </div>
+                    </div>
+                    <div class="form-group">
+                        <label>Room Number</label>
+                        <input type="text" name="room_number" value="<?= htmlspecialchars($user['room_number']) ?>" placeholder="e.g. A-101">
+                    </div>
+                    <button type="submit" class="btn-primary">Update Profile</button>
+                </form>
+            </div>
+
+            <!-- Change Password -->
+            <div style="background:white; border-radius:var(--radius); box-shadow:var(--shadow); padding:24px;">
+                <h3 style="font-size:1.1rem; font-weight:900; margin-bottom:20px;">Change Password</h3>
+                <form method="POST">
+                    <input type="hidden" name="action" value="password">
+                    <div class="form-group">
+                        <label>Current Password</label>
+                        <input type="password" name="old_password" placeholder="Current password" required>
+                    </div>
+                    <div class="form-group">
+                        <label>New Password</label>
+                        <input type="password" name="new_password" placeholder="Min 6 characters" required>
+                    </div>
+                    <button type="submit" class="btn-primary">Change Password</button>
+                </form>
+            </div>
+        </div>
+    </div>
+    <div style="height:40px;"></div>
+</div>
+<?php include 'includes/footer.php'; ?>
+
+
+
+=========================================================================
+FILE: register.php
+=========================================================================
+<?php
+require_once 'includes/config.php';
+$pageTitle = 'Register';
+if (isLoggedIn()) redirect('index.php');
+
+$error = ''; $success = '';
+if ($_SERVER['REQUEST_METHOD'] === 'POST') {
+    $name = sanitize($conn, $_POST['name'] ?? '');
+    $email = sanitize($conn, $_POST['email'] ?? '');
+    $password = $_POST['password'] ?? '';
+    $confirm = $_POST['confirm_password'] ?? '';
+    $room = sanitize($conn, $_POST['room_number'] ?? '');
+    $phone = sanitize($conn, $_POST['phone'] ?? '');
+
+    if (!$name || !$email || !$password) {
+        $error = 'All required fields must be filled';
+    } elseif ($password !== $confirm) {
+        $error = 'Passwords do not match';
+    } elseif (strlen($password) < 6) {
+        $error = 'Password must be at least 6 characters';
+    } else {
+        $check = $conn->query("SELECT id FROM users WHERE email='$email'");
+        if ($check->num_rows > 0) {
+            $error = 'Email already registered';
+        } else {
+            $hash = password_hash($password, PASSWORD_DEFAULT);
+            $conn->query("INSERT INTO users (name, email, password, room_number, phone) VALUES ('$name','$email','$hash','$room','$phone')");
+            $newId = $conn->insert_id;
+            $conn->query("INSERT INTO wallet (user_id, balance) VALUES ($newId, 0)");
+            $_SESSION['user_id'] = $newId;
+            $_SESSION['name'] = $name;
+            $_SESSION['email'] = $email;
+            $_SESSION['role'] = 'student';
+            $_SESSION['room'] = $room;
+            redirect('index.php');
+        }
+    }
+}
+?>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Register | HostelCart</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link href="https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700;800;900&display=swap" rel="stylesheet">
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+    <link rel="stylesheet" href="/hostel_cart/css/style.css">
+</head>
+<body>
+<div class="auth-page">
+    <div class="auth-card">
+        <div class="auth-logo">
+            <div class="emoji">🛒</div>
+            <h1>Join HostelCart</h1>
+            <p>Create your student account today</p>
+        </div>
+        
+        <?php if($error): ?>
+        <div class="alert alert-danger"><i class="fas fa-exclamation-circle"></i> <?= htmlspecialchars($error) ?></div>
+        <?php endif; ?>
+
+        <form method="POST">
+            <div class="form-group">
+                <label>Full Name *</label>
+                <input type="text" name="name" placeholder="Rahul Sharma" value="<?= htmlspecialchars($_POST['name'] ?? '') ?>" required>
+            </div>
+            <div class="form-group">
+                <label>Email Address *</label>
+                <input type="email" name="email" placeholder="you@example.com" value="<?= htmlspecialchars($_POST['email'] ?? '') ?>" required>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label>Room Number</label>
+                    <input type="text" name="room_number" placeholder="A-101" value="<?= htmlspecialchars($_POST['room_number'] ?? '') ?>">
+                </div>
+                <div class="form-group">
+                    <label>Phone</label>
+                    <input type="tel" name="phone" placeholder="9876543210" value="<?= htmlspecialchars($_POST['phone'] ?? '') ?>">
+                </div>
+            </div>
+            <div class="form-row">
+                <div class="form-group">
+                    <label>Password *</label>
+                    <input type="password" name="password" placeholder="Min 6 chars" required>
+                </div>
+                <div class="form-group">
+                    <label>Confirm Password *</label>
+                    <input type="password" name="confirm_password" placeholder="••••••••" required>
+                </div>
+            </div>
+            <button type="submit" class="form-submit">
+                <i class="fas fa-user-plus"></i> Create Account
+            </button>
+        </form>
+        <div class="auth-link">Already have an account? <a href="login.php">Login</a></div>
+    </div>
+</div>
+</body>
+</html>
+
+
+
+=========================================================================
+FILE: shop.php
+=========================================================================
+<?php
+require_once 'includes/config.php';
+$pageTitle = 'Shop';
+
+$category_id = (int)($_GET['category'] ?? 0);
+$search = sanitize($conn, $_GET['q'] ?? '');
+$sort = sanitize($conn, $_GET['sort'] ?? 'id');
+
+$sortOptions = [
+    'id' => 'p.id DESC',
+    'price_low' => 'p.price ASC',
+    'price_high' => 'p.price DESC',
+    'name' => 'p.name ASC',
+    'rating' => 'avg_rating DESC'
+];
+$sortSQL = $sortOptions[$sort] ?? 'p.id DESC';
+
+$where = "p.is_available=1";
+if ($category_id > 0) $where .= " AND p.category_id=$category_id";
+if ($search) $where .= " AND (p.name LIKE '%$search%' OR p.description LIKE '%$search%')";
+
+$products = $conn->query("SELECT p.*, c.name as cat_name, c.icon as cat_icon, COALESCE(AVG(r.rating),0) as avg_rating, COUNT(r.id) as review_count FROM products p JOIN categories c ON p.category_id=c.id LEFT JOIN reviews r ON r.product_id=p.id WHERE $where GROUP BY p.id ORDER BY $sortSQL");
+$categories = $conn->query("SELECT c.*, COUNT(p.id) as product_count FROM categories c LEFT JOIN products p ON p.category_id=c.id AND p.is_available=1 GROUP BY c.id");
+
+$cartItems = [];
+if (isLoggedIn()) {
+    $cr = $conn->query("SELECT product_id, quantity FROM cart WHERE user_id=" . $_SESSION['user_id']);
+    while ($row = $cr->fetch_assoc()) $cartItems[$row['product_id']] = $row['quantity'];
+}
+$total = $products->num_rows;
+$currentCat = $category_id > 0 ? $conn->query("SELECT name FROM categories WHERE id=$category_id")->fetch_assoc() : null;
+?>
+<?php include 'includes/header.php'; ?>
+
+<div class="page-header">
+    <div class="container">
+        <div class="breadcrumb">
+            <a href="index.php">Home</a> <i class="fas fa-chevron-right" style="font-size:0.7rem"></i>
+            <span>Shop</span>
+            <?php if($currentCat): ?> <i class="fas fa-chevron-right" style="font-size:0.7rem"></i> <span><?= htmlspecialchars($currentCat['name']) ?></span><?php endif; ?>
+        </div>
+        <h1><?= $search ? "Search: \"$search\"" : ($currentCat ? $currentCat['name'] : 'All Products') ?></h1>
+        <p><?= $total ?> products found</p>
+    </div>
+</div>
+
+<div class="container">
+    <!-- Category Pills -->
+    <div style="display:flex; gap:10px; flex-wrap:wrap; margin-bottom:20px;">
+        <a href="shop.php" class="cat-card <?= $category_id==0 ? 'active' : '' ?>" style="padding:12px 18px; display:flex; align-items:center; gap:8px; text-decoration:none; min-width:auto;">
+            <span>🏠</span> <span class="cat-name">All</span>
+        </a>
+        <?php while($cat = $categories->fetch_assoc()): ?>
+        <a href="shop.php?category=<?= $cat['id'] ?>" class="cat-card <?= $category_id==$cat['id'] ? 'active' : '' ?>" style="padding:12px 18px; display:flex; align-items:center; gap:8px; text-decoration:none; min-width:auto;">
+            <span><?= $cat['icon'] ?></span> <span class="cat-name"><?= htmlspecialchars($cat['name']) ?></span>
+        </a>
+        <?php endwhile; ?>
+    </div>
+
+    <!-- Filter Bar -->
+    <div class="filter-bar">
+        <span class="filter-label">Sort by:</span>
+        <select onchange="window.location='shop.php?<?= $category_id ? "category=$category_id&" : "" ?><?= $search ? "q=$search&" : "" ?>sort='+this.value">
+            <option value="id" <?= $sort=='id'?'selected':'' ?>>Newest First</option>
+            <option value="price_low" <?= $sort=='price_low'?'selected':'' ?>>Price: Low → High</option>
+            <option value="price_high" <?= $sort=='price_high'?'selected':'' ?>>Price: High → Low</option>
+            <option value="name" <?= $sort=='name'?'selected':'' ?>>Name A-Z</option>
+            <option value="rating" <?= $sort=='rating'?'selected':'' ?>>Highest Rated</option>
+        </select>
+        <span class="result-count"><?= $total ?> products</span>
+    </div>
+
+    <!-- Products -->
+    <?php if($total == 0): ?>
+    <div style="text-align:center; padding:60px; background:white; border-radius:16px; box-shadow:var(--shadow);">
+        <div style="font-size:4rem; margin-bottom:16px;">🔍</div>
+        <h3 style="color:var(--dark); margin-bottom:8px;">No products found</h3>
+        <p style="color:var(--text-muted);">Try a different search or category</p>
+        <a href="shop.php" class="btn-primary" style="display:inline-flex; margin-top:20px;">Browse All Products</a>
+    </div>
+    <?php else: ?>
+    <div class="products-grid">
+        <?php while($p = $products->fetch_assoc()): ?>
+        <div class="product-card">
+            <div class="product-img">
+                <?php if($p['image'] && file_exists('uploads/products/'.$p['image'])): ?>
+                    <img src="uploads/products/<?= $p['image'] ?>" style="width:100%;height:100%;object-fit:cover;">
+                <?php else: ?>
+                    <?= $p['cat_icon'] ?>
+                <?php endif; ?>
+                <?php if($p['stock'] <= 5 && $p['stock'] > 0): ?>
+                    <span class="product-badge">Only <?= $p['stock'] ?> left!</span>
+                <?php endif; ?>
+                <?php if($p['stock'] == 0): ?>
+                    <div class="out-of-stock-overlay">Out of Stock</div>
+                <?php endif; ?>
+            </div>
+            <div class="product-body">
+                <div class="product-cat"><?= htmlspecialchars($p['cat_name']) ?></div>
+                <div class="product-name"><?= htmlspecialchars($p['name']) ?></div>
+                <?php if($p['review_count'] > 0): ?>
+                    <?= renderStars(round($p['avg_rating'],1), $p['review_count'], true) ?>
+                <?php else: ?>
+                    <div class="star-rating stars-sm no-reviews"><i class="far fa-star"></i><i class="far fa-star"></i><i class="far fa-star"></i><i class="far fa-star"></i><i class="far fa-star"></i><span class="star-count">No reviews</span></div>
+                <?php endif; ?>
+                <div class="product-desc"><?= htmlspecialchars($p['description']) ?></div>
+                <div class="product-footer">
+                    <div>
+                        <div class="product-price"><?= formatPrice($p['price']) ?></div>
+                        <div class="product-unit">/ <?= $p['unit'] ?></div>
+                    </div>
+                    <?php if($p['stock'] > 0): ?>
+                        <?php if(isset($cartItems[$p['id']])): ?>
+                        <div class="qty-controls" id="qty-<?= $p['id'] ?>">
+                            <button class="qty-btn" onclick="updateQty(<?= $p['id'] ?>, -1)">−</button>
+                            <span class="qty-num" id="qnum-<?= $p['id'] ?>"><?= $cartItems[$p['id']] ?></span>
+                            <button class="qty-btn" onclick="updateQty(<?= $p['id'] ?>, 1)">+</button>
+                        </div>
+                        <?php else: ?>
+                        <button class="add-btn" onclick="<?= isLoggedIn() ? "addToCart({$p['id']}, this)" : "window.location='/hostel_cart/login.php'" ?>">
+                            <i class="fas fa-plus"></i> Add
+                        </button>
+                        <?php endif; ?>
+                    <?php else: ?>
+                        <button class="add-btn" disabled>Sold Out</button>
+                    <?php endif; ?>
+                </div>
+            </div>
+        </div>
+        <?php endwhile; ?>
+    </div>
+    <?php endif; ?>
+
+    <div style="height:40px;"></div>
+</div>
+
+<?php include 'includes/footer.php'; ?>
+
+
+
